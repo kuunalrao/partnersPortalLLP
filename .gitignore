@@ -1,0 +1,16 @@
+# Dependencies
+/node_modules
+
+# Next.js build & static export
+/.next/
+/out/
+
+# Environment & Secrets (NEVER commit)
+.env
+.env*.local
+service-account*.json
+*-firebase-adminsdk-*.json
+
+# Misc
+.DS_Store
+*.log
