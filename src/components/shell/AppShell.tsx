@@ -21,7 +21,7 @@ import {
   PinOff,
   Palette,
   Clock,
-  CloudCheck,
+  CheckCircle2,
   CloudUpload,
   WifiOff,
   ExternalLink,
@@ -520,7 +520,7 @@ export function AppShell({
                 </>
               ) : (
                 <>
-                  <CloudCheck className="w-3.5 h-3.5" />
+                  <CheckCircle2 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">All Synced</span>
                 </>
               )}
