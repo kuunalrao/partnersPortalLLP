@@ -172,12 +172,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 10. enablement_assets
-    match /enablement_assets/{assetId} {
-      allow read: if signedIn();
-      allow write: if isOps();
-    }
-
     // 11. audit_logs (Immutable Append-Only)
     match /audit_logs/{logId} {
       allow read: if isSuperAdmin() || isFinance();
