@@ -1,0 +1,9 @@
+{
+  "name": "AUTOWORKFLOW Partner Portal",
+  "short_name": "AWF Partners",
+  "description": "Partner Deal Registration, 90-Day Lock Pipeline & Commission Vault",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8F9FA",
+  "theme_color": "#0F9D58"
+}
