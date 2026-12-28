@@ -12,8 +12,33 @@
       "collectionGroup": "deal_registrations",
       "queryScope": "COLLECTION",
       "fields": [
+        { "fieldPath": "partnerOrgId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "deal_registrations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "partnerOrgId", "order": "ASCENDING" },
+        { "fieldPath": "submitted_by_uid", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "deal_registrations",
+      "queryScope": "COLLECTION",
+      "fields": [
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "lock_expires_at_ms", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "active_retainers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "partnerOrgId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "ASCENDING" }
       ]
     },
     {
@@ -25,12 +50,36 @@
       ]
     },
     {
+      "collectionGroup": "commission_ledger",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "partnerOrgId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "partner_invoices",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "partnerOrgId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "approval_queue",
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "required_role", "order": "ASCENDING" },
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "sla_due_at", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "enablement_assets",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "ASCENDING" }
       ]
     },
     {
