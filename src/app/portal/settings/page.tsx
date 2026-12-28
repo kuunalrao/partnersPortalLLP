@@ -1,5 +1,6 @@
 'use client';
 
+import { compressImageToWebP } from '@/lib/utils/imageCompress';
 import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -266,9 +267,12 @@ export default function PartnerSettingsPage() {
 
       let chequeUrl = kycDoc?.cancelled_cheque_url || '';
       if (chequeFile) {
-        const safeName = chequeFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-        const fileRef = ref(storage, `kyc_vault/${partnerOrgId}/cheque_${now}_${safeName}`);
-        await uploadBytes(fileRef, chequeFile);
+        const prepared = await compressImageToWebP(chequeFile, 1280, 0.78);
+        const fileRef = ref(
+          storage,
+          `kyc_vault/${partnerOrgId}/cheque_${now}.${prepared.extension}`
+        );
+        await uploadBytes(fileRef, prepared.blob, { contentType: prepared.contentType });
         chequeUrl = await getDownloadURL(fileRef);
       }
 
