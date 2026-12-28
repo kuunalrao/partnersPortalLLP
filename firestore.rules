@@ -1,0 +1,204 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function role() {
+      return request.auth.token.role;
+    }
+
+    function myOrg() {
+      return request.auth.token.partnerOrgId;
+    }
+
+    function isSuperAdmin() {
+      return signedIn() && role() == 'super_admin';
+    }
+
+    function isFinance() {
+      return signedIn() && role() in ['super_admin', 'finance_admin'];
+    }
+
+    function isOps() {
+      return signedIn() && role() in ['super_admin', 'partner_ops'];
+    }
+
+    function isHQ() {
+      return signedIn() && role() in ['super_admin', 'finance_admin', 'partner_ops'];
+    }
+
+    function isPartnerAdmin(orgId) {
+      return signedIn() && role() == 'partner_admin' && myOrg() == orgId;
+    }
+
+    function isSameOrg(orgId) {
+      return signedIn() && myOrg() == orgId;
+    }
+
+    function isActivePartnerUser(orgId) {
+      return signedIn()
+        && myOrg() == orgId
+        && role() in ['partner_admin', 'partner_member', 'client_referrer'];
+    }
+
+    function hasCanonical(mod) {
+      let d = request.resource.data;
+      return d.id is string
+        && d.module == mod
+        && d.branchId is string
+        && d.status is string
+        && d.updatedAt is number
+        && d.createdBy is string
+        && d.isDeleted == false;
+    }
+
+    // 1. partners
+    match /partners/{orgId} {
+      allow read: if isHQ() || isActivePartnerUser(orgId);
+      allow create: if isOps() && hasCanonical('partners');
+      allow update: if isSuperAdmin()
+        || (isFinance() && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['kyc_status', 'kyc_verified_at', 'credentials_due_at', 'payout_freeze', 'status', 'total_paid_inr', 'pending_eligible_inr', 'updatedAt']))
+        || (isOps() && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['commission_rate_pct', 'current_tier', 'total_paid_inr', 'payout_freeze']))
+        || (isPartnerAdmin(orgId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['primary_contact_name', 'phone_e164', 'city', 'payout_freeze', 'updatedAt'])
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['payout_freeze'])
+                || request.resource.data.payout_freeze == true));
+      allow delete: if false;
+    }
+
+    // 2. partner_private (Isolated KYC & Banking Vault)
+    match /partner_private/{orgId} {
+      allow read: if isFinance() || isPartnerAdmin(orgId);
+      allow create: if (isFinance() || isPartnerAdmin(orgId))
+        && hasCanonical('partner_private')
+        && request.resource.data.partnerOrgId == orgId;
+      allow update: if isFinance()
+        || (isPartnerAdmin(orgId)
+            && hasCanonical('partner_private')
+            && request.resource.data.status in ['SUBMITTED', 'REVERIFY_REQUIRED']
+            && !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['tds_section', 'tds_rate_pct', 'verified_by_finance_uid', 'verified_at']));
+      allow delete: if false;
+    }
+
+    // 3. partner_users
+    match /partner_users/{uid} {
+      allow read: if isHQ()
+        || (signedIn() && request.auth.uid == uid)
+        || isPartnerAdmin(resource.data.partnerOrgId);
+      allow create, update: if isSuperAdmin()
+        || (isPartnerAdmin(request.resource.data.partnerOrgId)
+            && request.resource.data.role == 'partner_member'
+            && hasCanonical('partner_users'));
+      allow delete: if false;
+    }
+
+    // 4. deal_locks (Atomic First-to-Register Guard)
+    match /deal_locks/{lockKey} {
+      allow read: if isHQ() || (signedIn() && resource.data.owner_partner_org_id == myOrg());
+      allow create: if signedIn()
+        && request.resource.data.owner_partner_org_id == myOrg()
+        && !exists(/databases/$(database)/documents/deal_locks/$(lockKey));
+      allow update: if isOps();
+      allow delete: if false;
+    }
+
+    // 5. deal_registrations
+    match /deal_registrations/{dealId} {
+      allow read: if isHQ()
+        || isPartnerAdmin(resource.data.partnerOrgId)
+        || (isActivePartnerUser(resource.data.partnerOrgId)
+            && resource.data.submitted_by_uid == request.auth.uid);
+      allow create: if isActivePartnerUser(request.resource.data.partnerOrgId)
+        && hasCanonical('deal_registrations')
+        && request.resource.data.submitted_by_uid == request.auth.uid
+        && request.resource.data.status in ['SUBMITTED', 'CONFLICT_HOLD']
+        && request.resource.data.extension_used == false;
+      allow update: if isOps()
+        || (isPartnerAdmin(resource.data.partnerOrgId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['warm_intro_proof_note', 'decision_maker_name', 'contact_phone_e164', 'updatedAt']));
+      allow delete: if false;
+    }
+
+    // 6. active_retainers
+    match /active_retainers/{retId} {
+      allow read: if isHQ()
+        || isPartnerAdmin(resource.data.partnerOrgId)
+        || (role() == 'client_referrer' && isSameOrg(resource.data.partnerOrgId));
+      allow create, update: if isSuperAdmin() || isFinance();
+      allow delete: if false;
+    }
+
+    // 7. commission_ledger
+    match /commission_ledger/{entryId} {
+      allow read: if isHQ()
+        || isPartnerAdmin(resource.data.partnerOrgId)
+        || (role() == 'client_referrer' && isSameOrg(resource.data.partnerOrgId));
+      allow create: if isFinance() || isSuperAdmin();
+      allow update: if isSuperAdmin()
+        || (isFinance() && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['commission_pct', 'gross_commission_inr']));
+      allow delete: if false;
+    }
+
+    // 8. partner_invoices
+    match /partner_invoices/{invId} {
+      allow read: if isFinance() || isPartnerAdmin(resource.data.partnerOrgId);
+      allow create: if isPartnerAdmin(request.resource.data.partnerOrgId)
+        && hasCanonical('partner_invoices')
+        && request.resource.data.status == 'SUBMITTED';
+      allow update: if isFinance() || isSuperAdmin();
+      allow delete: if false;
+    }
+
+    // 9. approval_queue
+    match /approval_queue/{appId} {
+      allow read: if isHQ();
+      allow create: if isHQ()
+        || (signedIn()
+            && request.resource.data.partnerOrgId == myOrg()
+            && request.resource.data.status == 'PENDING');
+      allow update: if isSuperAdmin()
+        || (role() == 'finance_admin' && resource.data.required_role == 'finance_admin')
+        || (role() == 'partner_ops' && resource.data.required_role == 'partner_ops');
+      allow delete: if false;
+    }
+
+    // 10. enablement_assets
+    match /enablement_assets/{assetId} {
+      allow read: if signedIn();
+      allow write: if isOps();
+    }
+
+    // 11. audit_logs (Immutable Append-Only)
+    match /audit_logs/{logId} {
+      allow read: if isSuperAdmin() || isFinance();
+      allow create: if signedIn();
+      allow update, delete: if false;
+    }
+
+    // 12a. alert_queue
+    match /alert_queue/{alertId} {
+      allow read: if isHQ();
+      allow create: if signedIn()
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // 12b. sync_telemetry
+    match /sync_telemetry/{telemetryId} {
+      allow read: if isHQ();
+      allow create, update: if isSuperAdmin();
+      allow delete: if false;
+    }
+  }
+}
