@@ -538,11 +538,7 @@ export function AppShell({
       )}
 
       {/* Main Workspace Container */}
-      <div
-        className={`flex-1 flex flex-col min-w-0 transition-all duration-200 pb-24 lg:pb-0 ${
-          sidebarCompact ? 'lg:pl-[72px]' : 'lg:pl-[248px]'
-        }`}
-      >
+      <div className="awf-main-wrap">
         {/* Preadmin Pro Vibrant Hero Gradient Topbar */}
         <header className={`topbar preadmin-hero ${isDashboardView ? '' : 'inner-slim'}`}>
           <div className="relative z-10 flex items-center justify-between gap-2.5 sm:gap-3">
@@ -586,6 +582,8 @@ export function AppShell({
                 onClick={handleManualFlush}
                 title="Local IndexedDB sync status (click to retry pending sync)"
                 className={`hero-glass-btn ${
+                  isOnline && pendingOutboxCount === 0 ? 'w-9 sm:w-auto px-0 sm:px-3' : ''
+                } ${
                   !isOnline || pendingOutboxCount > 0 ? '!bg-amber-500/30 !border-amber-300/60' : ''
                 }`}
               >
