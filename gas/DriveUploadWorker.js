@@ -1,6 +1,6 @@
 /**
  * AUTOWORKFLOW Partner Portal — Zero-Cost Google Drive Vault Uploader
- * Replaces Firebase Storage so the Firebase project stays 100% on Spark (₹0 Free Plan).
+ * Replaces Firebase Storage so the Firebase project stays 100% on Spark (Free Plan).
  *
  * Required Script Properties (Project Settings -> Script Properties):
  *   KYC_VAULT_FOLDER_ID  = <Google Drive Folder ID of 03_KYC_Vault_&_Signed_Agreements>
@@ -31,13 +31,11 @@ function doPost(e) {
       return jsonResponse_({ ok: false, error: 'Missing authentication token or file payload.' });
     }
 
-    // 1. Verify Firebase Auth ID Token against partnersportalllp
     const verifiedUser = verifyFirebaseIdToken_(idToken);
     if (!verifiedUser) {
       return jsonResponse_({ ok: false, error: 'Invalid or expired Firebase session token.' });
     }
 
-    // 2. Resolve destination folder inside 03_KYC_Vault_&_Signed_Agreements/
     const rootFolderId = PropertiesService.getScriptProperties().getProperty('KYC_VAULT_FOLDER_ID');
     if (!rootFolderId) {
       return jsonResponse_({ ok: false, error: 'Missing Script Property: KYC_VAULT_FOLDER_ID' });
@@ -48,12 +46,10 @@ function doPost(e) {
     const categoryFolder = getOrCreateSubfolder_(rootFolder, categoryName);
     const orgFolder = getOrCreateSubfolder_(categoryFolder, partnerOrgId);
 
-    // 3. Decode Base64 & save file inside entity Google Drive
     const decodedBytes = Utilities.base64Decode(base64Data);
     const blob = Utilities.newBlob(decodedBytes, mimeType, fileName);
     const savedFile = orgFolder.createFile(blob);
 
-    // Restrict to view-only via link so Founder, Finance CA, and Partner Admin can inspect PDF
     savedFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     savedFile.setDescription('Uploaded via Partner Portal by ' + (verifiedUser.email || verifiedUser.localId));
 
