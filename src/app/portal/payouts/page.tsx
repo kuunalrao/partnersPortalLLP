@@ -1,7 +1,5 @@
 'use client';
 
-import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
-import { db } from '@/lib/firebase/config';
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { doc, setDoc } from 'firebase/firestore';
@@ -19,10 +17,12 @@ import {
 } from 'lucide-react';
 import { AppShell, SideDrawer } from '@/components/shell/AppShell';
 import { useAuth } from '@/context/AuthContext';
+import { db } from '@/lib/firebase/config';
 import { localDb } from '@/lib/db/dexie';
 import { generateBusinessCode } from '@/lib/utils/lockKey';
 import { queueAlert } from '@/lib/utils/alertQueue';
 import { appendAuditLog } from '@/lib/utils/auditLog';
+import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
 import { daysRemaining, formatDateIST, formatINR } from '@/lib/utils/format';
 import type {
   ApprovalQueueDoc,
@@ -71,20 +71,18 @@ export default function PayoutsLedgerPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [page, setPage] = useState(1);
 
-  // Invoice submission state
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [chargeGst, setChargeGst] = useState(true);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [pdfDriveUrl, setPdfDriveUrl] = useState('');
-  const driveUploaderReady = isDriveUploaderConfigured();
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
+  const driveUploaderReady = isDriveUploaderConfigured();
   const isReferrer = role === 'client_referrer';
   const isFrozen = Boolean(partnerOrg?.payout_freeze);
 
-  // Track ledger entries already claimed in a submitted invoice
   const claimedLedgerIds = useMemo(() => {
     const set = new Set<string>();
     for (const inv of invoices) {
@@ -149,7 +147,6 @@ export default function PayoutsLedgerPage() {
     const subtotal = selectedEntries.reduce((sum, r) => sum + (r.gross_commission_inr || 0), 0);
     const gst = chargeGst ? Math.round(subtotal * 0.18) : 0;
     const grossTotal = subtotal + gst;
-    // Preview estimate (final TDS section 194H/194J confirmed by CA at L2)
     const estimatedTds = Math.round(subtotal * 0.05);
     const estNet = grossTotal - estimatedTds;
     return { subtotal, gst, grossTotal, estimatedTds, estNet };
@@ -191,6 +188,7 @@ export default function PayoutsLedgerPage() {
       const now = Date.now();
       const invId = `inv_${now}_${Math.random().toString(36).slice(2, 6)}`;
       let pdfUrl = pdfDriveUrl.trim();
+
       if (pdfFile) {
         const uploaded = await uploadFileToDriveVault({
           file: pdfFile,
@@ -200,10 +198,6 @@ export default function PayoutsLedgerPage() {
         });
         pdfUrl = uploaded.url;
       }
-      const safeName = pdfFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const storageRef = ref(storage, `partner_invoices/${partnerOrgId}/${invId}_${safeName}`);
-      await uploadBytes(storageRef, pdfFile, { contentType: 'application/pdf' });
-      const pdfUrl = await getDownloadURL(storageRef);
 
       const invDoc: PartnerInvoiceDoc = {
         id: invId,
@@ -232,7 +226,6 @@ export default function PayoutsLedgerPage() {
         await localDb.partner_invoices.put(invDoc);
       }
 
-      // Queue L1 Partner Ops Payout Check ticket
       const appId = `app_payl1_${invId}`;
       const appDoc: ApprovalQueueDoc = {
         id: appId,
@@ -361,7 +354,6 @@ export default function PayoutsLedgerPage() {
         </div>
       )}
 
-      {/* Top Summary Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
         <div className="awf-card p-5">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -398,7 +390,6 @@ export default function PayoutsLedgerPage() {
         </div>
       </div>
 
-      {/* Tabs: Ledger vs Submitted Invoices & Form 16A Vault */}
       {!isReferrer && (
         <div className="flex items-center gap-2 mb-4">
           <button
@@ -456,7 +447,8 @@ export default function PayoutsLedgerPage() {
                     const checked = selectedIds.includes(row.id);
                     const daysLeft = daysRemaining(row.invoice_deadline_ms);
                     const linkedInvoice = row.invoice_id ? invoiceById.get(row.invoice_id) : undefined;
-                    const isClawback = row.entry_type === 'CLAWBACK_DEBIT' || row.gross_commission_inr < 0;
+                    const isClawback =
+                      row.entry_type === 'CLAWBACK_DEBIT' || row.gross_commission_inr < 0;
                     const alreadyClaimed = claimedLedgerIds.has(row.id);
 
                     return (
@@ -477,7 +469,7 @@ export default function PayoutsLedgerPage() {
                             {row.entry_code}
                           </p>
                           <p className="text-[11px] text-slate-500">
-                            Month {row.month_index} &bull; {row.entry_type.replaceAll('_', ' ')}
+                            Month {row.month_index} &bull; {row.entry_type.replace(/_/g, ' ')}
                           </p>
                         </td>
                         <td className="py-3 px-4 text-xs font-medium text-navy whitespace-nowrap">
@@ -529,7 +521,7 @@ export default function PayoutsLedgerPage() {
                           <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-navy">
                             {alreadyClaimed && row.status === 'CLIENT_PAID_ELIGIBLE'
                               ? 'INVOICE SUBMITTED'
-                              : row.status.replaceAll('_', ' ')}
+                              : row.status.replace(/_/g, ' ')}
                           </span>
                           {row.utr_number && (
                             <p className="text-[11px] font-mono text-emerald-700 mt-1">
@@ -596,7 +588,6 @@ export default function PayoutsLedgerPage() {
           </div>
         </div>
       ) : (
-        /* Submitted Invoices & Form 16A Vault */
         <div className="awf-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -643,7 +634,7 @@ export default function PayoutsLedgerPage() {
                       </td>
                       <td className="py-3 px-4 text-xs">
                         <span className="px-2 py-0.5 rounded bg-slate-100 text-navy font-semibold text-[11px]">
-                          {inv.status.replaceAll('_', ' ')}
+                          {inv.status.replace(/_/g, ' ')}
                         </span>
                         {inv.utr_number && (
                           <p className="font-mono text-[11px] text-emerald-700 mt-1">
@@ -692,7 +683,6 @@ export default function PayoutsLedgerPage() {
         </div>
       )}
 
-      {/* Right Slide-Over Drawer: Invoice Submission (Zero Nested Modals) */}
       <SideDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
@@ -700,9 +690,10 @@ export default function PayoutsLedgerPage() {
         subtitle={`${selectedEntries.length} eligible ledger entries selected`}
       >
         <form onSubmit={handleInvoiceSubmit} className="space-y-5">
-          {/* Selected Items Summary */}
           <div className="p-4 rounded-xl bg-slate-50 border border-border space-y-2">
-            <p className="text-xs font-bold text-navy">Invoice Summary (Billed to DHHANASHRI AUTOWORKFLOW LLP)</p>
+            <p className="text-xs font-bold text-navy">
+              Invoice Summary (Billed to DHHANASHRI AUTOWORKFLOW LLP)
+            </p>
             <div className="space-y-1 text-xs text-slate-600 max-h-36 overflow-y-auto">
               {selectedEntries.map((item) => (
                 <div key={item.id} className="flex items-center justify-between">
@@ -810,7 +801,7 @@ export default function PayoutsLedgerPage() {
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-white text-sm font-semibold disabled:opacity-60"
           >
             <Upload className="w-4 h-4" />
-            <span>{submitting ? 'Uploading PDF & Submitting...' : 'Submit Tax Invoice'}</span>
+            <span>{submitting ? 'Submitting Invoice...' : 'Submit Tax Invoice'}</span>
           </button>
         </form>
       </SideDrawer>
