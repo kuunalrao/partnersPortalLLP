@@ -14,8 +14,11 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { usePwaInstall } from '@/components/pwa/PwaManager';
+import { BrandLoader } from '@/components/ui/BrandLoader';
 
 const ONBOARDING_STEPS = [
   {
@@ -59,6 +62,7 @@ export default function LoginPage() {
     signOut,
     refreshClaims,
   } = useAuth();
+  const { canInstall, triggerInstall } = usePwaInstall();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -133,7 +137,22 @@ export default function LoginPage() {
     }
   };
 
-  const showOnboardingStepper = !loading && Boolean(user) && (!role || !partnerOrgId);
+  // Show executive spinning circle logo splash while authenticating or redirecting
+  if (loading || (user && role && partnerOrgId)) {
+    return (
+      <BrandLoader
+        title="AUTOWORKFLOW™"
+        subtitle={
+          user && role ? 'Welcome back! Opening your command deck...' : 'Securing session...'
+        }
+        fullScreen
+        darkBackdrop
+        size="lg"
+      />
+    );
+  }
+
+  const showOnboardingStepper = Boolean(user) && (!role || !partnerOrgId);
 
   return (
     <div id="loginGate">
@@ -148,7 +167,13 @@ export default function LoginPage() {
         <rect x="94" y="18" width="22" height="84" rx="4" stroke="currentColor" strokeWidth="4" />
       </svg>
       <svg className="wf-watermark wf-3" viewBox="0 0 160 100" fill="none" aria-hidden="true">
-        <path d="M16 74 L56 44 L92 64 L142 20" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+        <path
+          d="M16 74 L56 44 L92 64 L142 20"
+          stroke="currentColor"
+          strokeWidth="5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
         <circle cx="16" cy="74" r="6" fill="currentColor" />
         <circle cx="56" cy="44" r="6" fill="currentColor" />
         <circle cx="92" cy="64" r="6" fill="currentColor" />
@@ -160,8 +185,20 @@ export default function LoginPage() {
         <circle cx="105" cy="85" r="7" stroke="currentColor" strokeWidth="4" />
       </svg>
 
+      {/* Top-right Install App Pill on Login Screen */}
+      {canInstall && (
+        <button
+          type="button"
+          onClick={triggerInstall}
+          className="fixed top-4 right-4 z-20 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold backdrop-blur-md transition-all"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Install App</span>
+        </button>
+      )}
+
       {/* Elevated Luxury Card */}
-      <div className={`login-card ${showOnboardingStepper ? 'wide' : ''}`}>
+      <div className={`login-card awf-modal-pop ${showOnboardingStepper ? 'wide' : ''}`}>
         {/* Animated AUTOWORKFLOW™ Official Logo */}
         <div className="login-logo-box">
           <img
@@ -196,7 +233,7 @@ export default function LoginPage() {
                 return (
                   <div
                     key={step.key}
-                    className={`flex items-start gap-3 p-3 rounded-xl border ${
+                    className={`flex items-start gap-3 p-3 rounded-xl border transition-all ${
                       active
                         ? 'border-emerald-400 bg-emerald-50/70'
                         : completed
@@ -234,7 +271,7 @@ export default function LoginPage() {
                 onClick={handleRefreshActivation}
                 disabled={checkingClaims}
                 style={{ background: 'var(--pill-grad)' }}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-white text-sm font-bold shadow-md hover:brightness-105 transition-all disabled:opacity-60"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-white text-sm font-bold shadow-md hover:brightness-105 active:scale-[0.98] transition-all disabled:opacity-60"
               >
                 <RefreshCw className={`w-4 h-4 ${checkingClaims ? 'animate-spin' : ''}`} />
                 <span>Check Activation Status</span>
@@ -336,16 +373,23 @@ export default function LoginPage() {
                 style={{
                   background: 'linear-gradient(95deg, #065f46 0%, #0f9d58 55%, #16a34a 100%)',
                 }}
-                className="w-full h-[48px] inline-flex items-center justify-center gap-2 px-5 rounded-xl text-white text-sm font-bold shadow-lg shadow-emerald-900/20 hover:brightness-105 transition-all disabled:opacity-60"
+                className="w-full h-[48px] inline-flex items-center justify-center gap-2 px-5 rounded-xl text-white text-sm font-bold shadow-lg shadow-emerald-900/20 hover:brightness-105 active:scale-[0.98] transition-all disabled:opacity-60 awf-btn-shine"
               >
+                {submitting ? (
+                  <img
+                    src="/logo-mark.png"
+                    alt=""
+                    className="w-5 h-5 rounded-full bg-white p-0.5 awf-logo-spin-circle"
+                  />
+                ) : null}
                 <span>
                   {submitting
-                    ? 'Please wait...'
+                    ? 'Authenticating...'
                     : resetMode
                       ? 'Send Reset Link'
                       : 'Sign In to Portal'}
                 </span>
-                <ArrowRight className="w-4 h-4" />
+                {!submitting && <ArrowRight className="w-4 h-4" />}
               </button>
             </form>
 
@@ -371,7 +415,7 @@ export default function LoginPage() {
                   type="button"
                   onClick={handleGoogleSignIn}
                   disabled={submitting}
-                  className="w-full h-[46px] inline-flex items-center justify-center gap-2.5 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-bold text-slate-800 transition-colors disabled:opacity-60"
+                  className="w-full h-[46px] inline-flex items-center justify-center gap-2.5 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:scale-[0.98] text-sm font-bold text-slate-800 transition-all disabled:opacity-60"
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
                     <path

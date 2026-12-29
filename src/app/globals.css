@@ -771,3 +771,221 @@ body.sidebar-compact .awf-sidebar {
     border-radius: 18px;
   }
 }
+
+
+/* =====================================================================
+   EXECUTIVE ANIMATIONS, SPINNING CIRCLE LOGO LOADER & ALL-DEVICE POLISH
+   ===================================================================== */
+
+/* 1. Circular Spinning Brand Loader */
+.awf-splash-backdrop {
+  background:
+    radial-gradient(circle at 22% 24%, rgba(15, 157, 88, 0.34) 0%, transparent 46%),
+    radial-gradient(circle at 80% 78%, rgba(46, 55, 164, 0.32) 0%, transparent 46%),
+    linear-gradient(135deg, #070b18 0%, #101933 52%, #091522 100%);
+}
+
+.awf-loader-halo {
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, var(--primary-ring) 0%, transparent 70%);
+  animation: awfHaloPulse 2.2s ease-in-out infinite;
+}
+
+.awf-loader-ring-outer {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 3px solid transparent;
+  border-top-color: var(--primary);
+  border-right-color: #f4b400;
+  animation: awfOrbitSpin 1.15s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
+}
+
+.awf-loader-ring-inner {
+  position: absolute;
+  inset: 5px;
+  border-radius: 9999px;
+  border: 2px dashed rgba(15, 157, 88, 0.35);
+  animation: awfOrbitSpinReverse 2.6s linear infinite;
+}
+
+.awf-logo-spin-circle {
+  animation: awfLogoCircleSpin 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+@keyframes awfOrbitSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes awfOrbitSpinReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes awfLogoCircleSpin {
+  0% { transform: rotate(0deg) scale(0.95); }
+  50% { transform: rotate(180deg) scale(1.03); }
+  100% { transform: rotate(360deg) scale(0.95); }
+}
+
+@keyframes awfHaloPulse {
+  0%, 100% { opacity: 0.55; transform: scale(0.96); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+
+/* 2. Page, Card, Drawer & Button Micro-Animations */
+.awf-page-enter {
+  animation: awfPageEnter 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes awfPageEnter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.awf-fade-in {
+  animation: awfFadeIn 0.22s ease-out both;
+}
+
+@keyframes awfFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.awf-slide-up {
+  animation: awfSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes awfSlideUp {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.awf-modal-pop {
+  animation: awfModalPop 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes awfModalPop {
+  from { opacity: 0; transform: translateY(16px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.awf-drawer-left {
+  animation: awfDrawerLeft 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes awfDrawerLeft {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+.awf-drawer-responsive {
+  animation: awfSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (min-width: 640px) {
+  .awf-drawer-responsive {
+    animation: drawerSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+/* Hover elevation & tactile feel for all cards and interactive buttons across all 11 views */
+main .awf-card {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.2s ease,
+              border-color 0.2s ease;
+}
+
+main .grid > .awf-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+  border-color: rgba(15, 157, 88, 0.22);
+}
+
+.awf-btn-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.awf-btn-shine::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -120%;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  transform: skewX(-20deg);
+  transition: left 0.65s ease;
+}
+
+.awf-btn-shine:hover::after {
+  left: 160%;
+}
+
+/* 3. Global Responsive Table & Touch Ergonomics (Mobile, Tablet, Laptop) */
+main table {
+  border-collapse: collapse;
+}
+
+main table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  backdrop-filter: blur(6px);
+}
+
+main .overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+/* Smooth focus ring for every input & select across all forms */
+main input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):focus,
+main select:focus,
+main textarea:focus {
+  outline: none;
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 3.5px var(--primary-ring);
+}
+
+/* Tablet & Mobile fine-tuning */
+@media (max-width: 1023px) {
+  .topbar.preadmin-hero {
+    border-radius: 0 0 18px 18px;
+  }
+  main table thead th,
+  main table tbody td {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+}
+
+@media (max-width: 639px) {
+  .awf-card {
+    border-radius: 14px;
+  }
+  main button,
+  main a[class*="px-"] {
+    touch-action: manipulation;
+  }
+}
+
+/* Respect user reduced-motion accessibility setting */
+@media (prefers-reduced-motion: reduce) {
+  .awf-page-enter,
+  .awf-slide-up,
+  .awf-modal-pop,
+  .awf-drawer-left,
+  .awf-drawer-responsive,
+  .login-logo-box,
+  .wf-watermark {
+    animation: none !important;
+    transition: none !important;
+  }
+}

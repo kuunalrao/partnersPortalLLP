@@ -32,9 +32,12 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { usePortalTheme } from '@/context/ThemeContext';
+import { usePwaInstall } from '@/components/pwa/PwaManager';
+import { BrandLoader } from '@/components/ui/BrandLoader';
 import { localDb } from '@/lib/db/dexie';
 import { flushOutbox } from '@/lib/db/syncEngine';
 import type { PortalRole } from '@/types/partnerSchema';
@@ -217,6 +220,7 @@ export function AppShell({
     toggleMode,
     toggleSidebarCompact,
   } = usePortalTheme();
+  const { canInstall, triggerInstall } = usePwaInstall();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [themeDrawerOpen, setThemeDrawerOpen] = useState(false);
@@ -230,7 +234,7 @@ export function AppShell({
     0
   );
 
-  // Close mobile sidebar automatically on route change
+  // Close mobile sidebar drawer on navigation
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [pathname]);
@@ -253,7 +257,7 @@ export function AppShell({
     return () => clearInterval(timer);
   }, []);
 
-  // Online/offline network status
+  // Online/offline state
   useEffect(() => {
     const updateOnline = () => setIsOnline(navigator.onLine);
     updateOnline();
@@ -311,7 +315,6 @@ export function AppShell({
     [role]
   );
 
-  // Mobile anchored 4-tab bottom bar
   const mobileTabs = useMemo(() => {
     if (isHQ && isInHQ) {
       return visibleHqNav.slice(0, 4);
@@ -328,19 +331,12 @@ export function AppShell({
 
   if (loading || !user || !role) {
     return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center p-4">
-        <div className="awf-card px-6 py-5 flex items-center gap-3.5">
-          <img
-            src="/logo-mark.png"
-            alt="AUTOWORKFLOW"
-            className="w-10 h-10 object-contain shrink-0"
-          />
-          <div>
-            <p className="text-sm font-bold font-display text-navy">Loading Partner Portal...</p>
-            <p className="text-xs text-slate-500">Verifying session &amp; local IndexedDB store</p>
-          </div>
-        </div>
-      </div>
+      <BrandLoader
+        title="AUTOWORKFLOW™"
+        subtitle="Verifying credentials & local IndexedDB store..."
+        fullScreen
+        size="md"
+      />
     );
   }
 
@@ -442,8 +438,22 @@ export function AppShell({
           )}
         </nav>
 
-        {/* Sidebar Footer: User Badge, Sign Out, then AUTOWORKFLOW™ Credit */}
+        {/* Sidebar Footer: Install App CTA (if installable), User Card, Sign Out, Brand Credit */}
         <div className="border-t border-border p-2.5 space-y-1.5 shrink-0">
+          {canInstall && (
+            <button
+              type="button"
+              onClick={triggerInstall}
+              title={isCompact ? 'Install App' : undefined}
+              className={`w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 rounded-xl bg-brand-soft text-brand-ink hover:brightness-95 text-xs font-bold transition-all ${
+                isCompact ? 'justify-center px-0' : ''
+              }`}
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              {!isCompact && <span>Install App (PWA)</span>}
+            </button>
+          )}
+
           {!isCompact && (
             <div className="px-3 py-2 rounded-xl bg-slate-50 border border-border">
               <p className="text-xs font-bold text-navy truncate">{user.displayName || user.email}</p>
@@ -495,9 +505,9 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen bg-canvas text-navy flex">
-      {/* Desktop Fixed Preadmin Sidebar */}
-      <aside className="hidden md:flex awf-sidebar">
+    <div className="min-h-screen min-h-[100dvh] bg-canvas text-navy flex overflow-x-clip">
+      {/* Desktop & Tablet Landscape Fixed Preadmin Sidebar */}
+      <aside className="hidden lg:flex awf-sidebar">
         <button
           type="button"
           onClick={toggleSidebarCompact}
@@ -514,14 +524,14 @@ export function AppShell({
         {renderSidebarInner(false)}
       </aside>
 
-      {/* Mobile Slide-Over Sidebar Drawer */}
+      {/* Mobile & Tablet Portrait Slide-Over Sidebar Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden fixed inset-0 z-[90] flex">
+        <div className="lg:hidden fixed inset-0 z-[90] flex">
           <div
-            className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] awf-fade-in"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 w-[280px] max-w-[86vw] bg-surface h-full shadow-2xl flex flex-col">
+          <aside className="relative z-10 w-[286px] max-w-[86vw] bg-surface h-full shadow-2xl flex flex-col awf-drawer-left">
             {renderSidebarInner(true)}
           </aside>
         </div>
@@ -529,20 +539,20 @@ export function AppShell({
 
       {/* Main Workspace Container */}
       <div
-        className={`flex-1 flex flex-col min-w-0 transition-all duration-200 pb-20 md:pb-0 ${
-          sidebarCompact ? 'md:pl-[72px]' : 'md:pl-[248px]'
+        className={`flex-1 flex flex-col min-w-0 transition-all duration-200 pb-24 lg:pb-0 ${
+          sidebarCompact ? 'lg:pl-[72px]' : 'lg:pl-[248px]'
         }`}
       >
         {/* Preadmin Pro Vibrant Hero Gradient Topbar */}
         <header className={`topbar preadmin-hero ${isDashboardView ? '' : 'inner-slim'}`}>
-          <div className="relative z-10 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {/* Mobile Hamburger */}
+          <div className="relative z-10 flex items-center justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              {/* Mobile & Tablet Hamburger */}
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Open menu"
-                className="md:hidden hero-glass-btn icon-only shrink-0"
+                className="lg:hidden hero-glass-btn icon-only shrink-0"
               >
                 <Menu className="w-4 h-4" />
               </button>
@@ -550,20 +560,20 @@ export function AppShell({
               <div className="min-w-0">
                 <h1
                   className={`font-display font-extrabold tracking-tight text-white truncate ${
-                    isDashboardView ? 'text-lg sm:text-xl' : 'text-base sm:text-lg'
+                    isDashboardView ? 'text-base sm:text-xl' : 'text-[15px] sm:text-lg'
                   }`}
                 >
                   {pageTitle}
                 </h1>
                 {pageSubtitle && (
-                  <p className="text-xs text-white/80 truncate hidden sm:block mt-0.5">
+                  <p className="text-[11.5px] sm:text-xs text-white/80 truncate hidden sm:block mt-0.5">
                     {pageSubtitle}
                   </p>
                 )}
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {/* Live IST Clock Glass Pill */}
               <div className="hidden xl:inline-flex hero-glass-btn pointer-events-none">
                 <Clock className="w-3.5 h-3.5" />
@@ -593,10 +603,23 @@ export function AppShell({
                 ) : (
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">All Synced</span>
+                    <span className="hidden sm:inline">Synced</span>
                   </>
                 )}
               </button>
+
+              {/* 1-Click PWA Install Pill (Desktop / Android / iOS) */}
+              {canInstall && (
+                <button
+                  type="button"
+                  onClick={triggerInstall}
+                  title="Install Partner Portal App"
+                  className="hidden sm:inline-flex hero-glass-btn !bg-white/20 hover:!bg-white/30"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Install App</span>
+                </button>
+              )}
 
               {/* Quick Light / Dark Mode Switch */}
               <button
@@ -621,10 +644,10 @@ export function AppShell({
               </button>
 
               {/* Page-level primary CTA slot */}
-              {headerActions}
+              {headerActions && <div className="hidden sm:block">{headerActions}</div>}
 
               {/* User Profile Pill (Desktop) */}
-              <div className="hidden lg:inline-flex hero-profile-pill">
+              <div className="hidden xl:inline-flex hero-profile-pill">
                 <span className="hero-profile-avatar">{initials}</span>
                 <div className="leading-tight pr-1">
                   <p className="text-xs font-bold text-white">{firstName}</p>
@@ -635,18 +658,29 @@ export function AppShell({
               </div>
             </div>
           </div>
+
+          {/* Mobile-Only Page Subtitle + Action Bar inside Hero so nothing ever clips */}
+          {headerActions && (
+            <div className="sm:hidden relative z-10 mt-2.5 pt-2.5 border-t border-white/15 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-white/80 truncate">{istTime || 'IST'}</span>
+              <div className="shrink-0">{headerActions}</div>
+            </div>
+          )}
         </header>
 
-        {/* Main Page Content */}
-        <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">
+        {/* Main Animated Page Content */}
+        <main
+          key={normalizedPath}
+          className="flex-1 p-3.5 sm:p-5 lg:p-6 max-w-[1440px] w-full mx-auto awf-page-enter"
+        >
           {children}
         </main>
       </div>
 
-      {/* Mobile Anchored 4-Tab Bottom Navigation Bar (48x48px touch targets) */}
+      {/* Mobile & Tablet Portrait Anchored 4-Tab Bottom Navigation Bar (min 48x48px touch targets) */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-border px-2 pt-1 grid grid-cols-4 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
-        style={{ paddingBottom: 'calc(4px + env(safe-area-inset-bottom, 0px))' }}
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/95 backdrop-blur-md border-t border-border px-2 pt-1.5 grid grid-cols-4 gap-1 shadow-[0_-6px_24px_rgba(15,23,42,0.08)]"
+        style={{ paddingBottom: 'calc(6px + env(safe-area-inset-bottom, 0px))' }}
       >
         {mobileTabs.map((item) => {
           const Icon = item.icon;
@@ -655,12 +689,12 @@ export function AppShell({
             <Link
               key={item.href}
               href={item.href}
-              className={`min-h-[48px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold transition-colors ${
-                active ? 'text-brand bg-brand-soft' : 'text-slate-500'
+              className={`min-h-[48px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold transition-all active:scale-95 ${
+                active ? 'text-brand bg-brand-soft shadow-xs' : 'text-slate-500 hover:text-navy'
               }`}
             >
               <Icon className="w-5 h-5" />
-              <span className="truncate max-w-[72px]">{item.shortLabel}</span>
+              <span className="truncate max-w-[78px]">{item.shortLabel}</span>
             </Link>
           );
         })}
@@ -668,9 +702,9 @@ export function AppShell({
 
       {/* Preadmin Pro Slide-Over Theme Customizer Drawer */}
       {themeDrawerOpen && (
-        <div className="fixed inset-0 z-[90] flex justify-end">
+        <div className="fixed inset-0 z-[95] flex justify-end">
           <div
-            className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px] awf-fade-in"
             onClick={() => setThemeDrawerOpen(false)}
           />
           <div className="theme-drawer">
@@ -695,7 +729,6 @@ export function AppShell({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-6">
-              {/* Light / Dark Mode Switch */}
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
                   Color Mode
@@ -728,7 +761,6 @@ export function AppShell({
                 </div>
               </div>
 
-              {/* 12 Premium Brand Accents */}
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
                   12 Brand Accent Themes
@@ -749,8 +781,7 @@ export function AppShell({
                 </div>
               </div>
 
-              {/* Desktop Sidebar Layout */}
-              <div className="hidden md:block pt-4 border-t border-border">
+              <div className="hidden lg:block pt-4 border-t border-border">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
                   Desktop Sidebar
                 </p>
@@ -779,7 +810,8 @@ export function AppShell({
 }
 
 /**
- * Reusable Right-Side Slide-Over Drawer (Zero Nested Modals per UI Spec)
+ * Responsive Slide-Over Drawer:
+ * Right slide-over on Tablet/Laptop/Desktop; thumb-friendly sheet on Mobile.
  */
 export function SideDrawer({
   open,
@@ -797,17 +829,14 @@ export function SideDrawer({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[80] flex justify-end">
+    <div className="fixed inset-0 z-[85] flex items-end sm:items-stretch sm:justify-end">
       <div
-        className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px]"
+        className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] awf-fade-in"
         onClick={onClose}
       />
-      <div className="relative z-10 w-full max-w-xl bg-surface h-full shadow-2xl border-l border-border flex flex-col">
-        <div
-          className="h-[3px] w-full shrink-0"
-          style={{ background: 'var(--hero-grad)' }}
-        />
-        <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3">
+      <div className="relative z-10 w-full sm:max-w-xl bg-surface max-h-[92dvh] sm:max-h-none sm:h-full rounded-t-2xl sm:rounded-none shadow-2xl border-t sm:border-t-0 sm:border-l border-border flex flex-col overflow-hidden awf-drawer-responsive">
+        <div className="h-[3px] w-full shrink-0" style={{ background: 'var(--hero-grad)' }} />
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-border flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display text-base font-extrabold text-navy truncate">{title}</h2>
             {subtitle && <p className="text-xs text-slate-500 truncate mt-0.5">{subtitle}</p>}
@@ -815,13 +844,18 @@ export function SideDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-xs font-semibold text-slate-600 hover:bg-slate-50"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-xs font-semibold text-slate-600 hover:bg-slate-50 shrink-0"
           >
             <span>Close</span>
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
+        <div
+          className="flex-1 overflow-y-auto p-4 sm:p-5"
+          style={{ paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );

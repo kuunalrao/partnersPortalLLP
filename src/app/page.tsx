@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { BrandLoader } from '@/components/ui/BrandLoader';
 
 export default function HomeRedirectPage() {
   const router = useRouter();
@@ -18,8 +19,11 @@ export default function HomeRedirectPage() {
   }, [loading, user, role, isHQ, router]);
 
   return (
-    <div className="min-h-screen bg-canvas flex items-center justify-center">
-      <p className="text-sm font-medium text-slate-500">Routing to AUTOWORKFLOW Partner Portal...</p>
-    </div>
+    <BrandLoader
+      title="AUTOWORKFLOW™"
+      subtitle="Launching Partner Operations Portal..."
+      fullScreen
+      size="lg"
+    />
   );
 }

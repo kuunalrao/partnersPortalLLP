@@ -1,9 +1,80 @@
 {
+  "id": "/",
   "name": "AUTOWORKFLOW Partner Portal",
   "short_name": "AWF Partners",
-  "description": "Partner Deal Registration, 90-Day Lock Pipeline & Commission Vault",
+  "description": "Official Partner Deal Registration, 90-Day Lock Pipeline & Commission Vault for DHHANASHRI AUTOWORKFLOW LLP.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#F8F9FA",
-  "theme_color": "#0F9D58"
+  "display_override": [
+    "window-controls-overlay",
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "any",
+  "background_color": "#091522",
+  "theme_color": "#0F9D58",
+  "categories": [
+    "business",
+    "finance",
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Register New Deal",
+      "short_name": "New Deal",
+      "description": "Lock a new prospect for 90 days",
+      "url": "/portal/deals/new/",
+      "icons": [
+        {
+          "src": "/icons/icon-192x192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Pipeline & Locks",
+      "short_name": "Pipeline",
+      "description": "Track active 90-day deal locks",
+      "url": "/portal/deals/",
+      "icons": [
+        {
+          "src": "/icons/icon-192x192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Commission & TDS",
+      "short_name": "Payouts",
+      "description": "View commission ledger and submit invoices",
+      "url": "/portal/payouts/",
+      "icons": [
+        {
+          "src": "/icons/icon-192x192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ]
 }
