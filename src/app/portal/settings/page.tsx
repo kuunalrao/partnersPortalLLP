@@ -1,7 +1,5 @@
 'use client';
 
-import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
-import { compressImageToWebP } from '@/lib/utils/imageCompress';
 import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -14,7 +12,6 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import {
   Building2,
   Users,
@@ -33,6 +30,7 @@ import { localDb } from '@/lib/db/dexie';
 import { formatPhoneE164, sha256Hex } from '@/lib/utils/lockKey';
 import { queueAlert } from '@/lib/utils/alertQueue';
 import { appendAuditLog } from '@/lib/utils/auditLog';
+import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
 import type {
   ApprovalQueueDoc,
   PartnerPrivateDoc,
@@ -56,20 +54,17 @@ export default function PartnerSettingsPage() {
   const [tab, setTab] = useState<'PROFILE' | 'TEAM' | 'KYC'>('PROFILE');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
-  // Tab 1: Organization Profile state
   const [contactName, setContactName] = useState('');
   const [phoneRaw, setPhoneRaw] = useState('');
   const [city, setCity] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
 
-  // Tab 2: Team Roster state
   const [team, setTeam] = useState<PartnerUserDoc[]>([]);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [invitePhone, setInvitePhone] = useState('');
   const [inviting, setInviting] = useState(false);
 
-  // Tab 3: KYC & Banking Vault state
   const [kycDoc, setKycDoc] = useState<PartnerPrivateDoc | null>(null);
   const [kycLoading, setKycLoading] = useState(false);
   const [bankDrawerOpen, setBankDrawerOpen] = useState(false);
@@ -78,11 +73,12 @@ export default function PartnerSettingsPage() {
   const [bankName, setBankName] = useState('');
   const [bankAccNo, setBankAccNo] = useState('');
   const [bankIfsc, setBankIfsc] = useState('');
+  const [chequeFile, setChequeFile] = useState<File | null>(null);
   const [chequeDriveUrl, setChequeDriveUrl] = useState('');
-  const driveUploaderReady = isDriveUploaderConfigured();
   const [savingBank, setSavingBank] = useState(false);
 
-  // Hydrate profile inputs from Dexie org doc
+  const driveUploaderReady = isDriveUploaderConfigured();
+
   useEffect(() => {
     if (!partnerOrg) return;
     setContactName(partnerOrg.primary_contact_name || '');
@@ -90,7 +86,6 @@ export default function PartnerSettingsPage() {
     setCity(partnerOrg.city || '');
   }, [partnerOrg]);
 
-  // Load Team Roster & partner_private directly from Firestore
   useEffect(() => {
     if (!partnerOrgId) return;
 
@@ -247,7 +242,6 @@ export default function PartnerSettingsPage() {
     }
   };
 
-  // Anti-Fraud Bank Change -> triggers payout_freeze: true + L2 Finance re-verification
   const handleBankChangeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!partnerOrgId || !user || !role) return;
@@ -258,6 +252,13 @@ export default function PartnerSettingsPage() {
       });
       return;
     }
+    if (!chequeFile && !chequeDriveUrl.trim()) {
+      setFeedback({
+        type: 'err',
+        msg: 'Please upload a Cancelled Cheque or paste a Google Drive link.',
+      });
+      return;
+    }
 
     setSavingBank(true);
     setFeedback(null);
@@ -265,9 +266,11 @@ export default function PartnerSettingsPage() {
     try {
       const now = Date.now();
       const masked = maskAccountNumber(bankAccNo);
-      const accountHash = await sha256Hex(`${bankAccNo.replace(/\D/g, '')}|${bankIfsc.trim().toUpperCase()}`);
+      const accountHash = await sha256Hex(
+        `${bankAccNo.replace(/\D/g, '')}|${bankIfsc.trim().toUpperCase()}`
+      );
 
-    let chequeUrl = chequeDriveUrl.trim() || kycDoc?.cancelled_cheque_url || '';
+      let chequeUrl = chequeDriveUrl.trim() || kycDoc?.cancelled_cheque_url || '';
       if (chequeFile) {
         const uploaded = await uploadFileToDriveVault({
           file: chequeFile,
@@ -277,9 +280,7 @@ export default function PartnerSettingsPage() {
         });
         chequeUrl = uploaded.url;
       }
-      setChequeDriveUrl('');
 
-      // 1. Update or create partner_private (never mutating CA-controlled TDS/verified fields)
       if (kycDoc) {
         const privPatch = {
           bank_account_holder: bankHolder.trim(),
@@ -323,13 +324,11 @@ export default function PartnerSettingsPage() {
         setKycDoc(newPriv);
       }
 
-      // 2. Enforce Anti-Fraud Bank Freeze Rule on partners/{orgId}
       await updateDoc(doc(db, 'partners', partnerOrgId), {
         payout_freeze: true,
         updatedAt: now,
       });
 
-      // 3. Enqueue L2 Finance BANK_CHANGE_FREEZE approval ticket
       const appId = `app_bankfreeze_${partnerOrgId}_${now}`;
       const approvalTicket: ApprovalQueueDoc = {
         id: appId,
@@ -350,7 +349,6 @@ export default function PartnerSettingsPage() {
       };
       await setDoc(doc(db, 'approval_queue', appId), approvalTicket);
 
-      // 4. Alert Finance & write immutable Audit Log
       await queueAlert({
         partnerOrgId,
         createdBy: user.uid,
@@ -382,6 +380,7 @@ export default function PartnerSettingsPage() {
       setBankConfirmed(false);
       setBankAccNo('');
       setChequeFile(null);
+      setChequeDriveUrl('');
       setFeedback({
         type: 'ok',
         msg: 'Bank details updated. Payout freeze is now active until Finance CA re-verifies.',
@@ -419,7 +418,6 @@ export default function PartnerSettingsPage() {
         </div>
       )}
 
-      {/* Multi-Tab Selector */}
       <div className="flex flex-wrap gap-2 mb-5">
         {(
           [
@@ -447,7 +445,6 @@ export default function PartnerSettingsPage() {
         })}
       </div>
 
-      {/* TAB 1: ORGANIZATION PROFILE */}
       {tab === 'PROFILE' && (
         <form onSubmit={handleSaveProfile} className="awf-card p-6 max-w-2xl space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs p-3.5 rounded-lg bg-slate-50 border border-border">
@@ -513,7 +510,6 @@ export default function PartnerSettingsPage() {
         </form>
       )}
 
-      {/* TAB 2: TEAM ROSTER */}
       {tab === 'TEAM' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <form onSubmit={handleInviteMember} className="lg:col-span-5 awf-card p-5 space-y-4 h-fit">
@@ -625,7 +621,6 @@ export default function PartnerSettingsPage() {
         </div>
       )}
 
-      {/* TAB 3: KYC VERIFICATION & BANKING VAULT */}
       {tab === 'KYC' && (
         <div className="space-y-5 max-w-3xl">
           {partnerOrg?.payout_freeze && (
@@ -700,7 +695,6 @@ export default function PartnerSettingsPage() {
               </div>
             )}
 
-            {/* Stored Compliance PDFs */}
             <div className="flex flex-wrap gap-3 pt-2">
               {kycDoc?.signed_agreement_url && (
                 <a
@@ -727,7 +721,6 @@ export default function PartnerSettingsPage() {
         </div>
       )}
 
-      {/* Anti-Fraud Bank Account Change Drawer */}
       <SideDrawer
         open={bankDrawerOpen}
         onClose={() => setBankDrawerOpen(false)}
