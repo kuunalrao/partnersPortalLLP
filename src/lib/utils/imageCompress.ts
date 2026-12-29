@@ -9,7 +9,7 @@ export interface PreparedUploadFile {
 const TARGET_MAX_BYTES = 80 * 1024; // 80 KB target ceiling
 
 /**
- * Compresses image files to WebP (<80KB target) before Firebase Storage upload.
+ * Compresses image files to WebP (<80KB target) before upload.
  * Non-image files (e.g., application/pdf) are passed through unchanged.
  */
 export async function compressImageToWebP(
