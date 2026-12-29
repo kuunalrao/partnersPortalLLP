@@ -17,8 +17,6 @@ import {
   Users,
   FileSearch,
   LogOut,
-  Pin,
-  PinOff,
   Palette,
   Clock,
   CheckCircle2,
@@ -27,6 +25,13 @@ import {
   ExternalLink,
   Check,
   ChevronRight,
+  ChevronLeft,
+  Sun,
+  Moon,
+  Menu,
+  X,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { usePortalTheme } from '@/context/ThemeContext';
@@ -149,23 +154,37 @@ function formatRoleBadge(role: PortalRole | null): string {
   }
 }
 
-function BrandMark() {
+function getUserInitials(displayName?: string | null, email?: string | null): string {
+  const source = (displayName || email || 'AW').trim();
+  const parts = source.split(/[\s.@_-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
+
+function getFirstName(displayName?: string | null, email?: string | null): string {
+  if (displayName && displayName.trim()) {
+    return displayName.trim().split(/\s+/)[0];
+  }
+  if (email) {
+    const local = email.split('@')[0];
+    return local.charAt(0).toUpperCase() + local.slice(1);
+  }
+  return 'Partner';
+}
+
+function BrandHeartSvg() {
   return (
     <svg
-      width="28"
-      height="28"
-      viewBox="0 0 32 32"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className="shrink-0"
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="#EF4444"
+      className="inline-block align-[-1px]"
       aria-hidden="true"
     >
-      <rect width="32" height="32" rx="8" fill="var(--brand-primary)" />
-      <path
-        d="M8.5 22L14.2 10H17.8L23.5 22H20.1L18.9 19.3H13.1L11.9 22H8.5ZM14.3 16.6H17.7L16 12.7L14.3 16.6Z"
-        fill="#FFFFFF"
-      />
-      <circle cx="24" cy="9" r="2.5" fill="#F4B400" />
+      <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
     </svg>
   );
 }
@@ -188,11 +207,19 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const { user, role, partnerOrgId, loading, isHQ, signOut } = useAuth();
-  const { theme, themes, setThemeById } = usePortalTheme();
+  const {
+    theme,
+    themes,
+    mode,
+    sidebarCompact,
+    setThemeById,
+    setMode,
+    toggleMode,
+    toggleSidebarCompact,
+  } = usePortalTheme();
 
-  const [sidebarPinned, setSidebarPinned] = useState(true);
-  const [sidebarHovered, setSidebarHovered] = useState(false);
-  const [themeOpen, setThemeOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [themeDrawerOpen, setThemeDrawerOpen] = useState(false);
   const [istTime, setIstTime] = useState('');
   const [isOnline, setIsOnline] = useState(true);
   const [isSyncingNow, setIsSyncingNow] = useState(false);
@@ -203,11 +230,10 @@ export function AppShell({
     0
   );
 
-  // Restore sidebar pin preference
+  // Close mobile sidebar automatically on route change
   useEffect(() => {
-    const savedPin = window.localStorage.getItem('awf_sidebar_pinned');
-    if (savedPin !== null) setSidebarPinned(savedPin === 'true');
-  }, []);
+    setMobileMenuOpen(false);
+  }, [pathname]);
 
   // Live IST clock (Asia/Kolkata)
   useEffect(() => {
@@ -227,7 +253,7 @@ export function AppShell({
     return () => clearInterval(timer);
   }, []);
 
-  // Online/offline network state
+  // Online/offline network status
   useEffect(() => {
     const updateOnline = () => setIsOnline(navigator.onLine);
     updateOnline();
@@ -255,12 +281,6 @@ export function AppShell({
     }
   }, [loading, user, role, partnerOrgId, allowedRoles, isHQ, router]);
 
-  const togglePin = () => {
-    const next = !sidebarPinned;
-    setSidebarPinned(next);
-    window.localStorage.setItem('awf_sidebar_pinned', String(next));
-  };
-
   const handleManualFlush = async () => {
     if (!isOnline || isSyncingNow) return;
     setIsSyncingNow(true);
@@ -278,7 +298,8 @@ export function AppShell({
 
   const normalizedPath = normalizePath(pathname);
   const isInHQ = normalizedPath.startsWith('/hq');
-  const expanded = sidebarPinned || sidebarHovered;
+  const isDashboardView =
+    normalizedPath === '/hq/dashboard' || normalizedPath === '/portal/dashboard';
 
   const visibleHqNav = useMemo(
     () => (role ? HQ_NAV.filter((item) => item.roles.includes(role)) : []),
@@ -290,7 +311,7 @@ export function AppShell({
     [role]
   );
 
-  // Mobile 4-tab bottom navigation bar
+  // Mobile anchored 4-tab bottom bar
   const mobileTabs = useMemo(() => {
     if (isHQ && isInHQ) {
       return visibleHqNav.slice(0, 4);
@@ -298,7 +319,6 @@ export function AppShell({
     if (role === 'partner_member') {
       return visiblePartnerNav.slice(0, 4);
     }
-    // Partner Admin & Referrer: Home, Pipeline, Payouts, New Deal / Sales Kit
     const preferred = ['/portal/dashboard', '/portal/deals', '/portal/payouts', '/portal/deals/new'];
     const mapped = preferred
       .map((href) => visiblePartnerNav.find((n) => n.href === href))
@@ -308,54 +328,59 @@ export function AppShell({
 
   if (loading || !user || !role) {
     return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center">
-        <div className="awf-card px-6 py-5 flex items-center gap-3 shadow-sm">
-          <BrandMark />
+      <div className="min-h-screen bg-canvas flex items-center justify-center p-4">
+        <div className="awf-card px-6 py-5 flex items-center gap-3.5">
+          <img
+            src="/logo-mark.png"
+            alt="AUTOWORKFLOW"
+            className="w-10 h-10 object-contain shrink-0"
+          />
           <div>
-            <p className="text-sm font-semibold text-navy">Loading Partner Portal...</p>
-            <p className="text-xs text-slate-500">Verifying session & local IndexedDB store</p>
+            <p className="text-sm font-bold font-display text-navy">Loading Partner Portal...</p>
+            <p className="text-xs text-slate-500">Verifying session &amp; local IndexedDB store</p>
           </div>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-canvas text-navy flex">
-      {/* Desktop Expandable Mini-Rail Sidebar */}
-      <aside
-        onMouseEnter={() => setSidebarHovered(true)}
-        onMouseLeave={() => setSidebarHovered(false)}
-        className={`hidden md:flex flex-col fixed inset-y-0 left-0 z-30 bg-surface border-r border-border transition-all duration-200 ${
-          expanded ? 'w-64 shadow-sm' : 'w-[72px]'
-        }`}
-      >
-        {/* Flush-left corporate brand mark + pin lock */}
-        <div className="h-16 px-4 border-b border-border flex items-center justify-between gap-2">
+  const firstName = getFirstName(user.displayName, user.email);
+  const initials = getUserInitials(user.displayName, user.email);
+
+  const renderSidebarInner = (isMobileDrawer: boolean) => {
+    const isCompact = !isMobileDrawer && sidebarCompact;
+
+    return (
+      <>
+        {/* Brand Header Lockup */}
+        <div className="px-3.5 py-3.5 border-b border-border flex items-center justify-between gap-2 shrink-0">
           <Link
             href={isHQ ? '/hq/dashboard' : '/portal/dashboard'}
-            className="flex items-center gap-2.5 min-w-0"
+            className={`flex flex-col items-center gap-1.5 min-w-0 ${isCompact ? 'mx-auto' : 'flex-1'}`}
           >
-            <BrandMark />
-            {expanded && (
-              <div className="min-w-0">
-                <p className="text-sm font-bold tracking-tight text-navy truncate">
-                  AUTOWORKFLOW
-                </p>
-                <p className="text-[11px] font-medium text-slate-500 truncate">
-                  Partner Portal LLP
-                </p>
-              </div>
+            <div className={`brand-logo-box ${isCompact ? 'compact' : ''}`}>
+              <img
+                src={isCompact ? '/logo-mark.png' : '/logo.png'}
+                alt="AUTOWORKFLOW™"
+                className="w-full h-full object-contain block"
+              />
+            </div>
+            {!isCompact && (
+              <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold tracking-wider uppercase text-brand-ink">
+                <span className="w-1.5 h-1.5 rounded-full bg-brand" />
+                Partner Portal LLP
+              </span>
             )}
           </Link>
-          {expanded && (
+
+          {isMobileDrawer && (
             <button
               type="button"
-              onClick={togglePin}
-              title={sidebarPinned ? 'Unpin sidebar to mini-rail' : 'Lock sidebar open'}
-              className="p-1.5 rounded-lg text-slate-500 hover:text-navy hover:bg-slate-100 transition-colors"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Close navigation menu"
+              className="w-9 h-9 rounded-lg border border-border flex items-center justify-center text-slate-500 hover:text-navy"
             >
-              {sidebarPinned ? <Pin className="w-4 h-4" /> : <PinOff className="w-4 h-4" />}
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>
@@ -364,8 +389,8 @@ export function AppShell({
         <nav className="flex-1 overflow-y-auto py-3 px-2.5 space-y-5">
           {visibleHqNav.length > 0 && (
             <div>
-              {expanded && (
-                <p className="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {!isCompact && (
+                <p className="px-3 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
                   HQ Command
                 </p>
               )}
@@ -377,15 +402,11 @@ export function AppShell({
                     <Link
                       key={item.href}
                       href={item.href}
-                      title={!expanded ? item.label : undefined}
-                      className={`flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                        active
-                          ? 'bg-brand-soft text-brand-ink'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-navy'
-                      }`}
+                      className={`awf-nav-link ${active ? 'active' : ''}`}
                     >
-                      <Icon className="w-5 h-5 shrink-0" />
-                      {expanded && <span className="truncate">{item.label}</span>}
+                      <Icon className="w-[18px] h-[18px] shrink-0" />
+                      {!isCompact && <span className="truncate">{item.label}</span>}
+                      {isCompact && <span className="awf-nav-tooltip">{item.label}</span>}
                     </Link>
                   );
                 })}
@@ -395,8 +416,8 @@ export function AppShell({
 
           {visiblePartnerNav.length > 0 && (
             <div>
-              {expanded && (
-                <p className="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {!isCompact && (
+                <p className="px-3 mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
                   {isHQ ? 'Partner Preview' : 'Partner Workspace'}
                 </p>
               )}
@@ -408,15 +429,11 @@ export function AppShell({
                     <Link
                       key={item.href}
                       href={item.href}
-                      title={!expanded ? item.label : undefined}
-                      className={`flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                        active
-                          ? 'bg-brand-soft text-brand-ink'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-navy'
-                      }`}
+                      className={`awf-nav-link ${active ? 'active' : ''}`}
                     >
-                      <Icon className="w-5 h-5 shrink-0" />
-                      {expanded && <span className="truncate">{item.label}</span>}
+                      <Icon className="w-[18px] h-[18px] shrink-0" />
+                      {!isCompact && <span className="truncate">{item.label}</span>}
+                      {isCompact && <span className="awf-nav-tooltip">{item.label}</span>}
                     </Link>
                   );
                 })}
@@ -425,13 +442,11 @@ export function AppShell({
           )}
         </nav>
 
-        {/* Sidebar Footer: User info, Sign Out, then AUTOWORKFLOW™ link directly below */}
-        <div className="border-t border-border p-2.5 space-y-2">
-          {expanded && (
-            <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80">
-              <p className="text-xs font-semibold text-navy truncate">
-                {user.displayName || user.email}
-              </p>
+        {/* Sidebar Footer: User Badge, Sign Out, then AUTOWORKFLOW™ Credit */}
+        <div className="border-t border-border p-2.5 space-y-1.5 shrink-0">
+          {!isCompact && (
+            <div className="px-3 py-2 rounded-xl bg-slate-50 border border-border">
+              <p className="text-xs font-bold text-navy truncate">{user.displayName || user.email}</p>
               <p className="text-[11px] text-slate-500 truncate">{formatRoleBadge(role)}</p>
             </div>
           )}
@@ -439,161 +454,200 @@ export function AppShell({
           <button
             type="button"
             onClick={handleLogout}
-            title={!expanded ? 'Sign Out' : undefined}
-            className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-sm font-medium text-slate-600 hover:text-errorRed hover:bg-red-50 transition-colors"
-          >
-            <LogOut className="w-5 h-5 shrink-0" />
-            {expanded && <span>Sign Out</span>}
-          </button>
-
-          {/* AUTOWORKFLOW footer link positioned strictly beneath Sign Out */}
-          <a
-            href="https://autoworkflow.in"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] font-semibold text-slate-500 hover:text-brand transition-colors ${
-              expanded ? 'justify-between px-2.5' : 'justify-center'
+            title={isCompact ? 'Sign Out' : undefined}
+            className={`w-full min-h-[40px] flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-errorRed hover:bg-red-50 transition-colors ${
+              isCompact ? 'justify-center px-0' : ''
             }`}
           >
-            {expanded ? (
-              <>
+            <LogOut className="w-[18px] h-[18px] shrink-0" />
+            {!isCompact && <span>Sign Out</span>}
+          </button>
+
+          {!isCompact ? (
+            <div className="sidebar-credit">
+              <span>Made with </span>
+              <BrandHeartSvg />
+              <span> by </span>
+              <a
+                href="https://autoworkflow.in"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-brand hover:underline inline-flex items-center gap-0.5"
+              >
                 <span>AUTOWORKFLOW™</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </>
-            ) : (
-              <span>AWF</span>
-            )}
-          </a>
+                <ExternalLink className="w-2.5 h-2.5" />
+              </a>
+            </div>
+          ) : (
+            <a
+              href="https://autoworkflow.in"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="AUTOWORKFLOW™"
+              className="block text-center text-[10px] font-bold text-slate-500 hover:text-brand py-1"
+            >
+              AWF
+            </a>
+          )}
         </div>
+      </>
+    );
+  };
+
+  return (
+    <div className="min-h-screen bg-canvas text-navy flex">
+      {/* Desktop Fixed Preadmin Sidebar */}
+      <aside className="hidden md:flex awf-sidebar">
+        <button
+          type="button"
+          onClick={toggleSidebarCompact}
+          title={sidebarCompact ? 'Expand Sidebar' : 'Collapse to Mini Rail'}
+          aria-label="Toggle compact sidebar"
+          className="sidebar-edge-toggle"
+        >
+          {sidebarCompact ? (
+            <ChevronRight className="w-4 h-4" />
+          ) : (
+            <ChevronLeft className="w-4 h-4" />
+          )}
+        </button>
+        {renderSidebarInner(false)}
       </aside>
 
-      {/* Main Content Area */}
+      {/* Mobile Slide-Over Sidebar Drawer */}
+      {mobileMenuOpen && (
+        <div className="md:hidden fixed inset-0 z-[90] flex">
+          <div
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px]"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-[280px] max-w-[86vw] bg-surface h-full shadow-2xl flex flex-col">
+            {renderSidebarInner(true)}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Workspace Container */}
       <div
         className={`flex-1 flex flex-col min-w-0 transition-all duration-200 pb-20 md:pb-0 ${
-          sidebarPinned ? 'md:pl-64' : 'md:pl-[72px]'
+          sidebarCompact ? 'md:pl-[72px]' : 'md:pl-[248px]'
         }`}
       >
-        {/* Top Utility Header */}
-        <header className="sticky top-0 z-20 h-16 bg-surface/95 backdrop-blur border-b border-border px-4 lg:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="md:hidden">
-              <BrandMark />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-base lg:text-lg font-bold text-navy truncate">{pageTitle}</h1>
-              {pageSubtitle && (
-                <p className="text-xs text-slate-500 truncate hidden sm:block">{pageSubtitle}</p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Live IST Clock Pill */}
-            <div className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-border text-xs font-medium text-slate-700">
-              <Clock className="w-3.5 h-3.5 text-slate-500" />
-              <span>{istTime || 'IST'}</span>
-            </div>
-
-            {/* IndexedDB Sync Status Pill */}
-            <button
-              type="button"
-              onClick={handleManualFlush}
-              title="IndexedDB local sync status (click to retry pending sync)"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors ${
-                !isOnline
-                  ? 'bg-amber-50 border-amber-300 text-amber-800'
-                  : pendingOutboxCount > 0
-                    ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              }`}
-            >
-              {!isOnline ? (
-                <>
-                  <WifiOff className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Offline</span>
-                  {pendingOutboxCount > 0 && <span>({pendingOutboxCount})</span>}
-                </>
-              ) : pendingOutboxCount > 0 ? (
-                <>
-                  <CloudUpload className={`w-3.5 h-3.5 ${isSyncingNow ? 'animate-pulse' : ''}`} />
-                  <span>Pending ({pendingOutboxCount})</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">All Synced</span>
-                </>
-              )}
-            </button>
-
-            {/* Multi-Theme Picker */}
-            <div className="relative">
+        {/* Preadmin Pro Vibrant Hero Gradient Topbar */}
+        <header className={`topbar preadmin-hero ${isDashboardView ? '' : 'inner-slim'}`}>
+          <div className="relative z-10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {/* Mobile Hamburger */}
               <button
                 type="button"
-                onClick={() => setThemeOpen((o) => !o)}
-                aria-label="Select color theme"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-border bg-surface hover:bg-slate-50 text-slate-600 transition-colors"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open menu"
+                className="md:hidden hero-glass-btn icon-only shrink-0"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+
+              <div className="min-w-0">
+                <h1
+                  className={`font-display font-extrabold tracking-tight text-white truncate ${
+                    isDashboardView ? 'text-lg sm:text-xl' : 'text-base sm:text-lg'
+                  }`}
+                >
+                  {pageTitle}
+                </h1>
+                {pageSubtitle && (
+                  <p className="text-xs text-white/80 truncate hidden sm:block mt-0.5">
+                    {pageSubtitle}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Live IST Clock Glass Pill */}
+              <div className="hidden xl:inline-flex hero-glass-btn pointer-events-none">
+                <Clock className="w-3.5 h-3.5" />
+                <span>{istTime || 'IST'}</span>
+              </div>
+
+              {/* IndexedDB Sync Status Pill */}
+              <button
+                type="button"
+                onClick={handleManualFlush}
+                title="Local IndexedDB sync status (click to retry pending sync)"
+                className={`hero-glass-btn ${
+                  !isOnline || pendingOutboxCount > 0 ? '!bg-amber-500/30 !border-amber-300/60' : ''
+                }`}
+              >
+                {!isOnline ? (
+                  <>
+                    <WifiOff className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Offline</span>
+                    {pendingOutboxCount > 0 && <span>({pendingOutboxCount})</span>}
+                  </>
+                ) : pendingOutboxCount > 0 ? (
+                  <>
+                    <CloudUpload className={`w-3.5 h-3.5 ${isSyncingNow ? 'animate-pulse' : ''}`} />
+                    <span>Pending ({pendingOutboxCount})</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">All Synced</span>
+                  </>
+                )}
+              </button>
+
+              {/* Quick Light / Dark Mode Switch */}
+              <button
+                type="button"
+                onClick={toggleMode}
+                title={mode === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                aria-label="Toggle light and dark mode"
+                className="hero-glass-btn icon-only"
+              >
+                {mode === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+
+              {/* 12-Theme Customizer Drawer Button */}
+              <button
+                type="button"
+                onClick={() => setThemeDrawerOpen(true)}
+                title="Customize Brand Theme & Layout"
+                aria-label="Open theme customizer"
+                className="hero-glass-btn icon-only"
               >
                 <Palette className="w-4 h-4" />
               </button>
 
-              {themeOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setThemeOpen(false)}
-                  />
-                  <div className="absolute right-0 mt-2 w-56 awf-card shadow-lg py-1.5 z-40">
-                    <p className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Portal Theme
-                    </p>
-                    {themes.map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => {
-                          setThemeById(t.id);
-                          setThemeOpen(false);
-                        }}
-                        className="w-full px-3 py-2 text-left text-xs font-medium flex items-center justify-between hover:bg-slate-50"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <span
-                            className="w-3.5 h-3.5 rounded-full border border-black/10"
-                            style={{ backgroundColor: t.primary }}
-                          />
-                          <span className="text-navy">{t.label}</span>
-                        </span>
-                        {theme.id === t.id && <Check className="w-3.5 h-3.5 text-brand" />}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
+              {/* Page-level primary CTA slot */}
+              {headerActions}
+
+              {/* User Profile Pill (Desktop) */}
+              <div className="hidden lg:inline-flex hero-profile-pill">
+                <span className="hero-profile-avatar">{initials}</span>
+                <div className="leading-tight pr-1">
+                  <p className="text-xs font-bold text-white">{firstName}</p>
+                  <p className="text-[9.5px] uppercase tracking-wider text-white/75">
+                    {formatRoleBadge(role)}
+                  </p>
+                </div>
+              </div>
             </div>
-
-            {headerActions}
-
-            {/* Mobile Sign Out button */}
-            <button
-              type="button"
-              onClick={handleLogout}
-              aria-label="Sign out"
-              className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-border text-slate-600 hover:text-errorRed"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
           </div>
         </header>
 
-        {/* Page Body */}
+        {/* Main Page Content */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">
           {children}
         </main>
       </div>
 
-      {/* Mobile Anchored 4-Tab Bottom Navigation Bar (min 48x48px touch targets) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-border px-2 py-1 grid grid-cols-4 gap-1">
+      {/* Mobile Anchored 4-Tab Bottom Navigation Bar (48x48px touch targets) */}
+      <nav
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-border px-2 pt-1 grid grid-cols-4 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+        style={{ paddingBottom: 'calc(4px + env(safe-area-inset-bottom, 0px))' }}
+      >
         {mobileTabs.map((item) => {
           const Icon = item.icon;
           const active = normalizedPath === normalizePath(item.href);
@@ -601,8 +655,8 @@ export function AppShell({
             <Link
               key={item.href}
               href={item.href}
-              className={`min-h-[48px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors ${
-                active ? 'text-brand bg-brand-soft/60' : 'text-slate-500'
+              className={`min-h-[48px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold transition-colors ${
+                active ? 'text-brand bg-brand-soft' : 'text-slate-500'
               }`}
             >
               <Icon className="w-5 h-5" />
@@ -611,6 +665,115 @@ export function AppShell({
           );
         })}
       </nav>
+
+      {/* Preadmin Pro Slide-Over Theme Customizer Drawer */}
+      {themeDrawerOpen && (
+        <div className="fixed inset-0 z-[90] flex justify-end">
+          <div
+            className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px]"
+            onClick={() => setThemeDrawerOpen(false)}
+          />
+          <div className="theme-drawer">
+            <div className="px-5 py-4 border-b border-border flex items-center justify-between relative">
+              <div
+                className="absolute top-0 left-0 right-0 h-[3px]"
+                style={{ background: 'var(--hero-grad)' }}
+              />
+              <div>
+                <h2 className="font-display text-base font-extrabold text-navy">
+                  Appearance &amp; Theme
+                </h2>
+                <p className="text-xs text-slate-500">12 luxury accents &amp; display mode</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setThemeDrawerOpen(false)}
+                className="w-8 h-8 rounded-lg border border-border flex items-center justify-center text-slate-500 hover:text-navy"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-6">
+              {/* Light / Dark Mode Switch */}
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
+                  Color Mode
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setMode('light')}
+                    className={`flex items-center justify-center gap-2 py-2.5 rounded-xl border text-xs font-bold transition-all ${
+                      mode === 'light'
+                        ? 'border-brand bg-brand-soft text-brand-ink'
+                        : 'border-border bg-surface text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Sun className="w-4 h-4" />
+                    <span>Light</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('dark')}
+                    className={`flex items-center justify-center gap-2 py-2.5 rounded-xl border text-xs font-bold transition-all ${
+                      mode === 'dark'
+                        ? 'border-brand bg-brand-soft text-brand-ink'
+                        : 'border-border bg-surface text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Moon className="w-4 h-4" />
+                    <span>Dark</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 12 Premium Brand Accents */}
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
+                  12 Brand Accent Themes
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {themes.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setThemeById(t.id)}
+                      style={{ background: t.swatchGrad }}
+                      className={`swatch-btn ${theme.id === t.id ? 'active' : ''}`}
+                    >
+                      <span className="truncate">{t.label}</span>
+                      {theme.id === t.id && <Check className="w-4 h-4 shrink-0" />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Desktop Sidebar Layout */}
+              <div className="hidden md:block pt-4 border-t border-border">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
+                  Desktop Sidebar
+                </p>
+                <button
+                  type="button"
+                  onClick={toggleSidebarCompact}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-border bg-surface hover:bg-slate-50 text-xs font-semibold text-navy"
+                >
+                  <span className="flex items-center gap-2">
+                    {sidebarCompact ? (
+                      <PanelLeftOpen className="w-4 h-4 text-brand" />
+                    ) : (
+                      <PanelLeftClose className="w-4 h-4 text-brand" />
+                    )}
+                    <span>{sidebarCompact ? 'Mini-Rail Compact' : 'Expanded Full Sidebar'}</span>
+                  </span>
+                  <span className="text-brand font-bold">Toggle</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -634,21 +797,25 @@ export function SideDrawer({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-[80] flex justify-end">
       <div
-        className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px]"
+        className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px]"
         onClick={onClose}
       />
       <div className="relative z-10 w-full max-w-xl bg-surface h-full shadow-2xl border-l border-border flex flex-col">
+        <div
+          className="h-[3px] w-full shrink-0"
+          style={{ background: 'var(--hero-grad)' }}
+        />
         <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-base font-bold text-navy truncate">{title}</h2>
+            <h2 className="font-display text-base font-extrabold text-navy truncate">{title}</h2>
             {subtitle && <p className="text-xs text-slate-500 truncate mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium text-slate-600 hover:bg-slate-50"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-xs font-semibold text-slate-600 hover:bg-slate-50"
           >
             <span>Close</span>
             <ChevronRight className="w-3.5 h-3.5" />

@@ -9,21 +9,22 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        canvas: '#F8F9FA',
-        surface: '#FFFFFF',
-        border: '#DADCE0',
-        navy: '#1E293B',
-        amberAlert: '#F4B400',
-        errorRed: '#DB4437',
+        canvas: 'var(--bg)',
+        surface: 'var(--surface)',
+        border: 'var(--border)',
+        navy: 'var(--text)',
+        amberAlert: '#F59E0B',
+        errorRed: '#EF4444',
         brand: {
-          DEFAULT: 'var(--brand-primary)',
-          hover: 'var(--brand-hover)',
-          soft: 'var(--brand-soft)',
-          ink: 'var(--brand-ink)',
+          DEFAULT: 'var(--primary)',
+          hover: 'var(--primary-hover)',
+          soft: 'var(--primary-soft)',
+          ink: 'var(--primary-text)',
         },
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        sans: ['var(--font-inter)', 'Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        display: ['var(--font-jakarta)', 'Plus Jakarta Sans', 'var(--font-inter)', 'Inter', 'sans-serif'],
       },
     },
   },
