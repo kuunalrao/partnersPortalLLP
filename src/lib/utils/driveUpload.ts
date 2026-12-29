@@ -46,7 +46,6 @@ export async function uploadFileToDriveVault(params: {
     throw new Error('Active authenticated session required for upload.');
   }
 
-  // L-14 compliance: auto-compress images to <80KB WebP; PDFs pass through unchanged
   const prepared = await compressImageToWebP(params.file, 1280, 0.78);
   if (prepared.blob.size > MAX_UPLOAD_BYTES) {
     throw new Error('File exceeds 5 MB limit. Compress the PDF or paste a Google Drive link.');
