@@ -2,9 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
 import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import {
   CheckCircle2,
   XCircle,
@@ -21,6 +19,7 @@ import { db } from '@/lib/firebase/config';
 import { localDb } from '@/lib/db/dexie';
 import { queueAlert } from '@/lib/utils/alertQueue';
 import { appendAuditLog } from '@/lib/utils/auditLog';
+import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
 import { formatDateTimeIST, formatINR } from '@/lib/utils/format';
 import type {
   ApprovalQueueDoc,
@@ -80,14 +79,14 @@ export default function HQApprovalsPage() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
-  // Finance L2 / UTR / Form 16A drawer controls
   const [tdsSection, setTdsSection] = useState<'194H' | '194J' | 'EXEMPT'>('194H');
   const [tdsRatePct, setTdsRatePct] = useState<number>(5);
   const [utrNumber, setUtrNumber] = useState('');
   const [form16File, setForm16File] = useState<File | null>(null);
   const [form16DriveUrl, setForm16DriveUrl] = useState('');
-  const driveUploaderReady = isDriveUploaderConfigured();
   const [kycSnapshot, setKycSnapshot] = useState<PartnerPrivateDoc | null>(null);
+
+  const driveUploaderReady = isDriveUploaderConfigured();
 
   const partnerMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -111,7 +110,6 @@ export default function HQApprovalsPage() {
     return task.required_role === role;
   };
 
-  // Open task drawer & fetch isolated KYC snapshot if Finance/Founder
   const openTaskDrawer = async (task: ApprovalQueueDoc) => {
     setSelectedTask(task);
     setDecisionNote('');
@@ -140,7 +138,6 @@ export default function HQApprovalsPage() {
     }
   };
 
-  // Side-by-side conflicting deals lookup
   const conflictPair = useMemo((): {
     contender?: DealRegistrationDoc;
     incumbent?: DealRegistrationDoc;
@@ -162,7 +159,6 @@ export default function HQApprovalsPage() {
     return invoices.find((i) => i.id === selectedTask.target_doc_id);
   }, [selectedTask, invoices]);
 
-  // Conflict Arbitrator: Assign winner & reject losing registration
   const handleResolveConflict = async (winner: DealRegistrationDoc, loser?: DealRegistrationDoc) => {
     if (!selectedTask || !user || !role) return;
     setBusy(true);
@@ -217,7 +213,6 @@ export default function HQApprovalsPage() {
     }
   };
 
-  // Generic Approve / Reject handler covering all L1, L2, and L3 workflow types
   const handleDecision = async (decision: 'APPROVED' | 'REJECTED') => {
     if (!selectedTask || !user || !role) return;
     setBusy(true);
@@ -227,7 +222,6 @@ export default function HQApprovalsPage() {
       const t = selectedTask;
 
       if (decision === 'APPROVED') {
-        // 1. 30-Day Lock Extension (L1 Ops)
         if (t.approval_type === 'LOCK_EXTENSION_30D') {
           const deal = deals.find((d) => d.id === t.target_doc_id);
           if (deal) {
@@ -239,7 +233,6 @@ export default function HQApprovalsPage() {
           }
         }
 
-        // 2. Bank Change Freeze / KYC L2 Finance Verification -> unfreezes payout_freeze
         if (t.approval_type === 'BANK_CHANGE_FREEZE' || t.approval_type === 'KYC_L2_FINANCE') {
           await updateDoc(doc(db, 'partner_private', t.partnerOrgId), {
             status: 'VERIFIED',
@@ -259,14 +252,13 @@ export default function HQApprovalsPage() {
           });
         }
 
-        // 3. KYC L1 Ops -> promote to L2 Finance queue
         if (t.approval_type === 'KYC_L1_OPS') {
           await updateDoc(doc(db, 'partners', t.partnerOrgId), {
             kyc_status: 'L1_VERIFIED',
             updatedAt: now,
           });
           const nextId = `app_kycl2_${t.partnerOrgId}_${now}`;
-          await setDoc(doc(db, 'approval_queue', nextId), {
+          const nextTicket: ApprovalQueueDoc = {
             id: nextId,
             module: 'approval_queue',
             branchId: t.partnerOrgId,
@@ -282,13 +274,13 @@ export default function HQApprovalsPage() {
             createdBy: user.uid,
             synced: 1,
             isDeleted: false,
-          } satisfies ApprovalQueueDoc);
+          };
+          await setDoc(doc(db, 'approval_queue', nextId), nextTicket);
         }
 
-        // 4. Payout L1 Ops -> Escalate to L2 Finance
         if (t.approval_type === 'PAYOUT_L1_OPS' && targetInvoice) {
           const nextId = `app_payl2_${targetInvoice.id}`;
-          await setDoc(doc(db, 'approval_queue', nextId), {
+          const nextTicket: ApprovalQueueDoc = {
             id: nextId,
             module: 'approval_queue',
             branchId: t.partnerOrgId,
@@ -305,10 +297,10 @@ export default function HQApprovalsPage() {
             createdBy: user.uid,
             synced: 1,
             isDeleted: false,
-          } satisfies ApprovalQueueDoc);
+          };
+          await setDoc(doc(db, 'approval_queue', nextId), nextTicket);
         }
 
-        // 5. Payout L2 Finance -> Confirm TDS (194H/194J) & Escalate to L3 Founder
         if (t.approval_type === 'PAYOUT_L2_FINANCE' && targetInvoice) {
           const appliedRate = tdsSection === 'EXEMPT' ? 0 : tdsRatePct;
           const tdsAmt = Math.round(targetInvoice.subtotal_inr * (appliedRate / 100));
@@ -331,7 +323,7 @@ export default function HQApprovalsPage() {
           }
 
           const nextId = `app_payl3_${targetInvoice.id}`;
-          await setDoc(doc(db, 'approval_queue', nextId), {
+          const nextTicket: ApprovalQueueDoc = {
             id: nextId,
             module: 'approval_queue',
             branchId: t.partnerOrgId,
@@ -348,10 +340,10 @@ export default function HQApprovalsPage() {
             createdBy: user.uid,
             synced: 1,
             isDeleted: false,
-          } satisfies ApprovalQueueDoc);
+          };
+          await setDoc(doc(db, 'approval_queue', nextId), nextTicket);
         }
 
-        // 6. Payout L3 Founder Release -> Record UTR + optional Form 16A -> Mark PAID
         if (t.approval_type === 'PAYOUT_L3_FOUNDER' && targetInvoice) {
           if (!utrNumber.trim()) {
             setFeedback({
@@ -362,7 +354,7 @@ export default function HQApprovalsPage() {
             return;
           }
 
-        let form16Url = form16DriveUrl.trim() || targetInvoice.form_16a_pdf_url || '';
+          let form16Url = form16DriveUrl.trim() || targetInvoice.form_16a_pdf_url || '';
           if (form16File) {
             const uploaded = await uploadFileToDriveVault({
               file: form16File,
@@ -402,7 +394,6 @@ export default function HQApprovalsPage() {
           });
         }
       } else {
-        // REJECTED path
         if (t.target_collection === 'partner_invoices' && targetInvoice && role !== 'partner_ops') {
           await updateDoc(doc(db, 'partner_invoices', targetInvoice.id), {
             status: 'NEEDS_CORRECTION',
@@ -411,7 +402,6 @@ export default function HQApprovalsPage() {
         }
       }
 
-      // Close approval ticket
       await updateDoc(doc(db, 'approval_queue', t.id), {
         status: decision,
         decided_by_uid: user.uid,
@@ -465,7 +455,6 @@ export default function HQApprovalsPage() {
         </div>
       )}
 
-      {/* Tier Queue Filter Tabs */}
       <div className="flex flex-wrap gap-2 mb-5">
         {(
           [
@@ -503,7 +492,6 @@ export default function HQApprovalsPage() {
         ))}
       </div>
 
-      {/* Queue Table */}
       <div className="awf-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -531,7 +519,7 @@ export default function HQApprovalsPage() {
                     <tr key={task.id} className="hover:bg-slate-50/80">
                       <td className="py-3 px-4">
                         <p className="text-xs font-bold text-navy">
-                          {task.approval_type.replaceAll('_', ' ')}
+                          {task.approval_type.replace(/_/g, ' ')}
                         </p>
                         <p className="text-[11px] font-mono text-slate-500">{task.target_doc_id}</p>
                       </td>
@@ -571,11 +559,10 @@ export default function HQApprovalsPage() {
         </div>
       </div>
 
-      {/* Right Slide-Over Review Drawer */}
       <SideDrawer
         open={Boolean(selectedTask)}
         onClose={() => setSelectedTask(null)}
-        title={selectedTask ? selectedTask.approval_type.replaceAll('_', ' ') : ''}
+        title={selectedTask ? selectedTask.approval_type.replace(/_/g, ' ') : ''}
         subtitle={
           selectedTask
             ? `${partnerMap.get(selectedTask.partnerOrgId) || selectedTask.partnerOrgId}`
@@ -584,7 +571,6 @@ export default function HQApprovalsPage() {
       >
         {selectedTask && (
           <div className="space-y-5">
-            {/* SIDE-BY-SIDE DEAL CONFLICT RESOLVER */}
             {selectedTask.approval_type === 'DEAL_CONFLICT' ? (
               <div className="space-y-4">
                 <div className="flex items-center gap-2 text-xs font-bold text-navy">
@@ -667,44 +653,7 @@ export default function HQApprovalsPage() {
                 )}
               </div>
             ) : (
-                      
-            <div className="space-y-2">
-                      {driveUploaderReady && (
-                        <div>
-                          <label className="block text-xs font-semibold text-navy mb-1">
-                            Upload Form 16A PDF (Optional — Saved to Google Drive Vault)
-                          </label>
-                          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-border bg-surface text-xs font-medium cursor-pointer hover:bg-slate-50">
-                            <Upload className="w-3.5 h-3.5 text-brand" />
-                            <span>{form16File ? form16File.name : 'Choose Form 16A PDF'}</span>
-                            <input
-                              type="file"
-                              accept="application/pdf"
-                              className="hidden"
-                              onChange={(e) => setForm16File(e.target.files?.[0] || null)}
-                            />
-                          </label>
-                        </div>
-                      )}
-                      <div>
-                        <label className="block text-xs font-semibold text-navy mb-1">
-                          {driveUploaderReady
-                            ? 'Or Paste Form 16A Drive Link (Optional)'
-                            : 'Form 16A Google Drive Link (Optional)'}
-                        </label>
-                        <input
-                          type="url"
-                          value={form16DriveUrl}
-                          onChange={(e) => setForm16DriveUrl(e.target.value)}
-                          placeholder="https://drive.google.com/file/d/..."
-                          className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-xs"
-                        />
-                      </div>
-                    </div>
-            
-              /* STANDARD L1 / L2 / L3 APPROVAL FLOW */
               <div className="space-y-4">
-                {/* KYC / Bank Freeze Details (Finance/Founder only) */}
                 {kycSnapshot && (
                   <div className="p-4 rounded-xl bg-slate-50 border border-border text-xs space-y-2">
                     <div className="flex items-center gap-1.5 font-bold text-navy">
@@ -732,7 +681,6 @@ export default function HQApprovalsPage() {
                   </div>
                 )}
 
-                {/* Payout Invoice Details */}
                 {targetInvoice && (
                   <div className="p-4 rounded-xl bg-slate-50 border border-border text-xs space-y-2">
                     <div className="flex items-center gap-1.5 font-bold text-navy">
@@ -746,7 +694,10 @@ export default function HQApprovalsPage() {
                     </p>
                     <p>
                       TDS Deducted: <strong>{formatINR(targetInvoice.tds_amount_inr)}</strong> | Net
-                      Transfer: <strong className="text-brand-ink">{formatINR(targetInvoice.net_transfer_inr)}</strong>
+                      Transfer:{' '}
+                      <strong className="text-brand-ink">
+                        {formatINR(targetInvoice.net_transfer_inr)}
+                      </strong>
                     </p>
                     <a
                       href={targetInvoice.invoice_pdf_url}
@@ -759,7 +710,6 @@ export default function HQApprovalsPage() {
                   </div>
                 )}
 
-                {/* L2 Finance TDS Section Selector */}
                 {(selectedTask.approval_type === 'PAYOUT_L2_FINANCE' ||
                   selectedTask.approval_type === 'KYC_L2_FINANCE' ||
                   selectedTask.approval_type === 'BANK_CHANGE_FREEZE') && (
@@ -799,7 +749,6 @@ export default function HQApprovalsPage() {
                   </div>
                 )}
 
-                {/* L3 Founder UTR + Form 16A Upload */}
                 {selectedTask.approval_type === 'PAYOUT_L3_FOUNDER' && (
                   <div className="space-y-3 p-4 rounded-xl border border-brand/30 bg-brand-soft/30">
                     <div>
@@ -815,20 +764,40 @@ export default function HQApprovalsPage() {
                         className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-xs font-mono"
                       />
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-navy mb-1">
-                        Upload Form 16A PDF (Optional now — can attach later)
-                      </label>
-                      <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-border bg-surface text-xs font-medium cursor-pointer hover:bg-slate-50">
-                        <Upload className="w-3.5 h-3.5 text-brand" />
-                        <span>{form16File ? form16File.name : 'Choose Form 16A PDF'}</span>
+
+                    <div className="space-y-2">
+                      {driveUploaderReady && (
+                        <div>
+                          <label className="block text-xs font-semibold text-navy mb-1">
+                            Upload Form 16A PDF (Optional — Saved to Google Drive Vault)
+                          </label>
+                          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-border bg-surface text-xs font-medium cursor-pointer hover:bg-slate-50">
+                            <Upload className="w-3.5 h-3.5 text-brand" />
+                            <span>{form16File ? form16File.name : 'Choose Form 16A PDF'}</span>
+                            <input
+                              type="file"
+                              accept="application/pdf"
+                              className="hidden"
+                              onChange={(e) => setForm16File(e.target.files?.[0] || null)}
+                            />
+                          </label>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-xs font-semibold text-navy mb-1">
+                          {driveUploaderReady
+                            ? 'Or Paste Form 16A Drive Link (Optional)'
+                            : 'Form 16A Google Drive Link (Optional)'}
+                        </label>
                         <input
-                          type="file"
-                          accept="application/pdf"
-                          className="hidden"
-                          onChange={(e) => setForm16File(e.target.files?.[0] || null)}
+                          type="url"
+                          value={form16DriveUrl}
+                          onChange={(e) => setForm16DriveUrl(e.target.value)}
+                          placeholder="https://drive.google.com/file/d/..."
+                          className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-xs"
                         />
-                      </label>
+                      </div>
                     </div>
                   </div>
                 )}
