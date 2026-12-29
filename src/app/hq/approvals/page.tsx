@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
 import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import {
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react';
 import { AppShell, SideDrawer } from '@/components/shell/AppShell';
 import { useAuth } from '@/context/AuthContext';
-import { db, storage } from '@/lib/firebase/config';
+import { db } from '@/lib/firebase/config';
 import { localDb } from '@/lib/db/dexie';
 import { queueAlert } from '@/lib/utils/alertQueue';
 import { appendAuditLog } from '@/lib/utils/auditLog';
@@ -84,6 +85,8 @@ export default function HQApprovalsPage() {
   const [tdsRatePct, setTdsRatePct] = useState<number>(5);
   const [utrNumber, setUtrNumber] = useState('');
   const [form16File, setForm16File] = useState<File | null>(null);
+  const [form16DriveUrl, setForm16DriveUrl] = useState('');
+  const driveUploaderReady = isDriveUploaderConfigured();
   const [kycSnapshot, setKycSnapshot] = useState<PartnerPrivateDoc | null>(null);
 
   const partnerMap = useMemo(() => {
@@ -114,6 +117,7 @@ export default function HQApprovalsPage() {
     setDecisionNote('');
     setUtrNumber('');
     setForm16File(null);
+    setForm16DriveUrl('');
     setKycSnapshot(null);
 
     if (
@@ -358,12 +362,15 @@ export default function HQApprovalsPage() {
             return;
           }
 
-          let form16Url = targetInvoice.form_16a_pdf_url || '';
+        let form16Url = form16DriveUrl.trim() || targetInvoice.form_16a_pdf_url || '';
           if (form16File) {
-            const safeName = form16File.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-            const fRef = ref(storage, `form_16a/${t.partnerOrgId}/${targetInvoice.id}_${safeName}`);
-            await uploadBytes(fRef, form16File, { contentType: 'application/pdf' });
-            form16Url = await getDownloadURL(fRef);
+            const uploaded = await uploadFileToDriveVault({
+              file: form16File,
+              partnerOrgId: t.partnerOrgId,
+              category: 'FORM_16A',
+              filePrefix: `form16a_${targetInvoice.id}`,
+            });
+            form16Url = uploaded.url;
           }
 
           await updateDoc(doc(db, 'partner_invoices', targetInvoice.id), {
@@ -660,6 +667,41 @@ export default function HQApprovalsPage() {
                 )}
               </div>
             ) : (
+                      
+            <div className="space-y-2">
+                      {driveUploaderReady && (
+                        <div>
+                          <label className="block text-xs font-semibold text-navy mb-1">
+                            Upload Form 16A PDF (Optional — Saved to Google Drive Vault)
+                          </label>
+                          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-border bg-surface text-xs font-medium cursor-pointer hover:bg-slate-50">
+                            <Upload className="w-3.5 h-3.5 text-brand" />
+                            <span>{form16File ? form16File.name : 'Choose Form 16A PDF'}</span>
+                            <input
+                              type="file"
+                              accept="application/pdf"
+                              className="hidden"
+                              onChange={(e) => setForm16File(e.target.files?.[0] || null)}
+                            />
+                          </label>
+                        </div>
+                      )}
+                      <div>
+                        <label className="block text-xs font-semibold text-navy mb-1">
+                          {driveUploaderReady
+                            ? 'Or Paste Form 16A Drive Link (Optional)'
+                            : 'Form 16A Google Drive Link (Optional)'}
+                        </label>
+                        <input
+                          type="url"
+                          value={form16DriveUrl}
+                          onChange={(e) => setForm16DriveUrl(e.target.value)}
+                          placeholder="https://drive.google.com/file/d/..."
+                          className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-xs"
+                        />
+                      </div>
+                    </div>
+            
               /* STANDARD L1 / L2 / L3 APPROVAL FLOW */
               <div className="space-y-4">
                 {/* KYC / Bank Freeze Details (Finance/Founder only) */}
