@@ -1,9 +1,10 @@
 'use client';
 
+import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
+import { db } from '@/lib/firebase/config';
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { doc, setDoc } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import {
   Wallet,
   FileText,
@@ -18,7 +19,6 @@ import {
 } from 'lucide-react';
 import { AppShell, SideDrawer } from '@/components/shell/AppShell';
 import { useAuth } from '@/context/AuthContext';
-import { db, storage } from '@/lib/firebase/config';
 import { localDb } from '@/lib/db/dexie';
 import { generateBusinessCode } from '@/lib/utils/lockKey';
 import { queueAlert } from '@/lib/utils/alertQueue';
@@ -76,6 +76,8 @@ export default function PayoutsLedgerPage() {
   const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [chargeGst, setChargeGst] = useState(true);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [pdfDriveUrl, setPdfDriveUrl] = useState('');
+  const driveUploaderReady = isDriveUploaderConfigured();
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
@@ -169,8 +171,11 @@ export default function PayoutsLedgerPage() {
       setFeedback({ type: 'err', msg: 'Select at least one eligible ledger entry.' });
       return;
     }
-    if (!pdfFile) {
-      setFeedback({ type: 'err', msg: 'Please upload your matching Tax Invoice PDF.' });
+    if (!pdfFile && !pdfDriveUrl.trim()) {
+      setFeedback({
+        type: 'err',
+        msg: 'Please upload your matching Tax Invoice PDF or paste a Google Drive link.',
+      });
       return;
     }
     if (invoiceMath.subtotal <= 0) {
@@ -185,6 +190,16 @@ export default function PayoutsLedgerPage() {
     try {
       const now = Date.now();
       const invId = `inv_${now}_${Math.random().toString(36).slice(2, 6)}`;
+      let pdfUrl = pdfDriveUrl.trim();
+      if (pdfFile) {
+        const uploaded = await uploadFileToDriveVault({
+          file: pdfFile,
+          partnerOrgId,
+          category: 'PARTNER_INVOICE',
+          filePrefix: `${invId}_${invoiceNumber.trim() || 'invoice'}`,
+        });
+        pdfUrl = uploaded.url;
+      }
       const safeName = pdfFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const storageRef = ref(storage, `partner_invoices/${partnerOrgId}/${invId}_${safeName}`);
       await uploadBytes(storageRef, pdfFile, { contentType: 'application/pdf' });
@@ -269,6 +284,7 @@ export default function PayoutsLedgerPage() {
       setSelectedIds([]);
       setInvoiceNumber('');
       setPdfFile(null);
+      setPdfDriveUrl('');
       setDrawerOpen(false);
       setFeedback({
         type: 'ok',
@@ -755,17 +771,36 @@ export default function PayoutsLedgerPage() {
               <span>My entity is GST-registered (add 18% GST on Tax Invoice)</span>
             </label>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Upload Matching Tax Invoice PDF *
-              </label>
-              <input
-                type="file"
-                accept="application/pdf"
-                required
-                onChange={(e) => setPdfFile(e.target.files?.[0] || null)}
-                className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-border file:text-xs file:font-semibold file:bg-slate-50 file:text-navy hover:file:bg-slate-100"
-              />
+            <div className="space-y-2.5">
+              {driveUploaderReady && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Upload Matching Tax Invoice PDF (Saved to Google Drive Vault)
+                  </label>
+                  <input
+                    type="file"
+                    accept="application/pdf"
+                    onChange={(e) => setPdfFile(e.target.files?.[0] || null)}
+                    className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-border file:text-xs file:font-semibold file:bg-slate-50 file:text-navy hover:file:bg-slate-100"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {driveUploaderReady
+                    ? 'Or Paste Google Drive PDF Link'
+                    : 'Google Drive Link to Tax Invoice PDF *'}
+                </label>
+                <input
+                  type="url"
+                  required={!pdfFile}
+                  value={pdfDriveUrl}
+                  onChange={(e) => setPdfDriveUrl(e.target.value)}
+                  placeholder="https://drive.google.com/file/d/..."
+                  className="w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+                />
+              </div>
             </div>
           </div>
 
