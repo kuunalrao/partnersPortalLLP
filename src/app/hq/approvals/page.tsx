@@ -12,8 +12,19 @@ import {
   Wallet,
   ShieldCheck,
   Upload,
+  Search,
+  RotateCcw,
+  FileText,
 } from 'lucide-react';
 import { AppShell, SideDrawer } from '@/components/shell/AppShell';
+import { SearchableSelect, type SelectOption } from '@/components/ui/SearchableSelect';
+import {
+  DateRangeFilter,
+  EMPTY_DATE_RANGE,
+  isEpochInDateRange,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilter';
+import { RecordDetailModal } from '@/components/ui/RecordDetailModal';
 import { useAuth } from '@/context/AuthContext';
 import { db } from '@/lib/firebase/config';
 import { localDb } from '@/lib/db/dexie';
@@ -28,12 +39,52 @@ import type {
   PartnerPrivateDoc,
 } from '@/types/partnerSchema';
 
-type QueueTab = 'ALL' | 'L1_OPS' | 'L2_FINANCE' | 'L3_FOUNDER' | 'DEAL_CONFLICT';
-
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function SlaPill({ createdAt }: { createdAt: number }) {
+const APPROVAL_TYPE_OPTIONS: SelectOption[] = [
+  { value: 'ALL', label: 'All Approval Types' },
+  { value: 'KYC_L1_OPS', label: 'KYC L1 Ops' },
+  { value: 'KYC_L2_FINANCE', label: 'KYC L2 Finance' },
+  { value: 'DEAL_CONFLICT', label: 'Deal Conflict' },
+  { value: 'LOCK_EXTENSION_30D', label: '30-Day Lock Extension' },
+  { value: 'BANK_CHANGE_FREEZE', label: 'Bank Change Freeze' },
+  { value: 'PAYOUT_L1_OPS', label: 'Payout L1 Ops' },
+  { value: 'PAYOUT_L2_FINANCE', label: 'Payout L2 Finance' },
+  { value: 'PAYOUT_L3_FOUNDER', label: 'Payout L3 Founder' },
+  { value: 'TIER2_UPGRADE', label: 'Tier-2 Upgrade' },
+  { value: 'CLAWBACK_REVIEW', label: 'Clawback Review' },
+];
+
+const ROLE_QUEUE_OPTIONS: SelectOption[] = [
+  { value: 'ALL', label: 'All Required Roles' },
+  { value: 'partner_ops', label: 'L1 Operations (partner_ops)' },
+  { value: 'finance_admin', label: 'L2 Finance (finance_admin)' },
+  { value: 'super_admin', label: 'L3 Founder (super_admin)' },
+];
+
+const TASK_STATUS_OPTIONS: SelectOption[] = [
+  { value: 'PENDING', label: 'Pending Only' },
+  { value: 'ALL', label: 'All Statuses (History)' },
+  { value: 'APPROVED', label: 'Approved' },
+  { value: 'REJECTED', label: 'Rejected' },
+  { value: 'INFO_REQUESTED', label: 'Info Requested' },
+];
+
+const TDS_SELECT_OPTIONS: SelectOption[] = [
+  { value: '194H', label: 'Section 194H (Commission — 5%)' },
+  { value: '194J', label: 'Section 194J (Professional — 10%)' },
+  { value: 'EXEMPT', label: 'Exempt / NA (0%)' },
+];
+
+function SlaPill({ createdAt, status }: { createdAt: number; status: string }) {
+  if (status !== 'PENDING') {
+    return (
+      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600">
+        {status}
+      </span>
+    );
+  }
   const elapsedHrs = Math.floor((Date.now() - createdAt) / (60 * 60 * 1000));
   const breached = elapsedHrs >= 24;
   return (
@@ -55,9 +106,8 @@ function SlaPill({ createdAt }: { createdAt: number }) {
 export default function HQApprovalsPage() {
   const { user, role } = useAuth();
 
-  const queue = useLiveQuery(
-    async () =>
-      localDb ? localDb.approval_queue.where('status').equals('PENDING').sortBy('sla_due_at') : [],
+  const allQueue = useLiveQuery(
+    async () => (localDb ? localDb.approval_queue.reverse().sortBy('createdAt') : []),
     [],
     []
   );
@@ -73,8 +123,17 @@ export default function HQApprovalsPage() {
     []
   );
 
-  const [activeTab, setActiveTab] = useState<QueueTab>('ALL');
+  // Filters
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('PENDING');
+  const [roleFilter, setRoleFilter] = useState('ALL');
+  const [typeFilter, setTypeFilter] = useState('ALL');
+  const [orgFilter, setOrgFilter] = useState('ALL');
+  const [slaFilter, setSlaFilter] = useState('ALL');
+  const [dateRange, setDateRange] = useState<DateRangeValue>(EMPTY_DATE_RANGE);
+
   const [selectedTask, setSelectedTask] = useState<ApprovalQueueDoc | null>(null);
+  const [inspectTask, setInspectTask] = useState<ApprovalQueueDoc | null>(null);
   const [decisionNote, setDecisionNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
@@ -94,18 +153,54 @@ export default function HQApprovalsPage() {
     return m;
   }, [partners]);
 
+  const orgOptions: SelectOption[] = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Partner Orgs' },
+      ...partners.map((p) => ({
+        value: p.id,
+        label: `${p.org_name} (${p.partner_code})`,
+      })),
+    ],
+    [partners]
+  );
+
   const filteredQueue = useMemo(() => {
-    return queue.filter((task) => {
-      if (activeTab === 'L1_OPS') return task.required_role === 'partner_ops';
-      if (activeTab === 'L2_FINANCE') return task.required_role === 'finance_admin';
-      if (activeTab === 'L3_FOUNDER') return task.required_role === 'super_admin';
-      if (activeTab === 'DEAL_CONFLICT') return task.approval_type === 'DEAL_CONFLICT';
+    const q = search.trim().toLowerCase();
+    return allQueue.filter((task) => {
+      if (statusFilter !== 'ALL' && task.status !== statusFilter) return false;
+      if (roleFilter !== 'ALL' && task.required_role !== roleFilter) return false;
+      if (typeFilter !== 'ALL' && task.approval_type !== typeFilter) return false;
+      if (orgFilter !== 'ALL' && task.partnerOrgId !== orgFilter) return false;
+      if (slaFilter === 'BREACHED') {
+        const hrs = Math.floor((Date.now() - task.createdAt) / (60 * 60 * 1000));
+        if (task.status !== 'PENDING' || hrs < 24) return false;
+      }
+      if (slaFilter === 'WITHIN') {
+        const hrs = Math.floor((Date.now() - task.createdAt) / (60 * 60 * 1000));
+        if (hrs >= 24) return false;
+      }
+      if (!isEpochInDateRange(task.createdAt, dateRange)) return false;
+      if (q) {
+        const orgLabel = partnerMap.get(task.partnerOrgId) || task.partnerOrgId;
+        const hay = `${task.approval_type} ${task.target_doc_id} ${orgLabel} ${task.decision_note || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [queue, activeTab]);
+  }, [allQueue, statusFilter, roleFilter, typeFilter, orgFilter, slaFilter, dateRange, search, partnerMap]);
+
+  const resetFilters = () => {
+    setSearch('');
+    setStatusFilter('PENDING');
+    setRoleFilter('ALL');
+    setTypeFilter('ALL');
+    setOrgFilter('ALL');
+    setSlaFilter('ALL');
+    setDateRange(EMPTY_DATE_RANGE);
+  };
 
   const canActOnTask = (task: ApprovalQueueDoc): boolean => {
-    if (!role) return false;
+    if (!role || task.status !== 'PENDING') return false;
     if (role === 'super_admin') return true;
     return task.required_role === role;
   };
@@ -133,7 +228,7 @@ export default function HQApprovalsPage() {
           }
         }
       } catch {
-        // Handled cleanly if restricted
+        // Restricted
       }
     }
   };
@@ -455,43 +550,99 @@ export default function HQApprovalsPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2 mb-5">
-        {(
-          [
-            { id: 'ALL', label: `All Pending (${queue.length})` },
-            {
-              id: 'L1_OPS',
-              label: `L1 Operations (${queue.filter((q) => q.required_role === 'partner_ops').length})`,
-            },
-            {
-              id: 'L2_FINANCE',
-              label: `L2 Finance (${queue.filter((q) => q.required_role === 'finance_admin').length})`,
-            },
-            {
-              id: 'L3_FOUNDER',
-              label: `L3 Founder (${queue.filter((q) => q.required_role === 'super_admin').length})`,
-            },
-            {
-              id: 'DEAL_CONFLICT',
-              label: `Deal Conflicts (${queue.filter((q) => q.approval_type === 'DEAL_CONFLICT').length})`,
-            },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors ${
-              activeTab === tab.id
-                ? 'bg-navy text-white border-navy'
-                : 'bg-surface text-slate-600 border-border hover:bg-slate-50'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      {/* Searchable Multi-Filters + Date Filter */}
+      <div className="awf-card p-4 mb-5 space-y-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Search Queue
+            </label>
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Ticket ID, partner, type, note..."
+                className="w-full h-10 pl-9 pr-3 rounded-lg border border-border text-xs sm:text-sm"
+              />
+            </div>
+          </div>
+
+          <SearchableSelect
+            label="Task Status"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={TASK_STATUS_OPTIONS}
+          />
+
+          <SearchableSelect
+            label="Required Role Tier"
+            value={roleFilter}
+            onChange={setRoleFilter}
+            options={ROLE_QUEUE_OPTIONS}
+            clearable
+          />
+
+          <SearchableSelect
+            label="Approval Type"
+            value={typeFilter}
+            onChange={setTypeFilter}
+            options={APPROVAL_TYPE_OPTIONS}
+            clearable
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-2 border-t border-border/70">
+          <div className="md:col-span-5">
+            <DateRangeFilter
+              label="Submitted Date Range"
+              value={dateRange}
+              onChange={setDateRange}
+              compact
+            />
+          </div>
+
+          <div className="md:col-span-3">
+            <SearchableSelect
+              label="Partner Organization"
+              value={orgFilter}
+              onChange={setOrgFilter}
+              options={orgOptions}
+              clearable
+              compact
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <SearchableSelect
+              label="SLA Status"
+              value={slaFilter}
+              onChange={setSlaFilter}
+              options={[
+                { value: 'ALL', label: 'All SLAs' },
+                { value: 'BREACHED', label: 'Breached (>24h)' },
+                { value: 'WITHIN', label: 'Within 24h' },
+              ]}
+              clearable
+              compact
+            />
+          </div>
+
+          <div className="md:col-span-2 flex justify-end">
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="w-full inline-flex items-center justify-center gap-1 px-3 h-9 rounded-lg border border-border bg-surface hover:bg-slate-50 text-xs font-semibold text-slate-600"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
       </div>
 
+      {/* Queue Table */}
       <div className="awf-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -501,22 +652,26 @@ export default function HQApprovalsPage() {
                 <th className="py-3 px-4">Partner Organization</th>
                 <th className="py-3 px-4">Required Role</th>
                 <th className="py-3 px-4">Amount</th>
-                <th className="py-3 px-4">SLA Timer</th>
-                <th className="py-3 px-4 text-right">Action</th>
+                <th className="py-3 px-4">SLA / Status</th>
+                <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border text-sm">
               {filteredQueue.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-sm text-slate-500">
-                    Inbox clear. No pending approvals in this queue.
+                    Inbox clear. No approvals match these filters.
                   </td>
                 </tr>
               ) : (
                 filteredQueue.map((task) => {
                   const allowed = canActOnTask(task);
                   return (
-                    <tr key={task.id} className="hover:bg-slate-50/80">
+                    <tr
+                      key={task.id}
+                      onClick={() => setInspectTask(task)}
+                      className="hover:bg-slate-50/80 cursor-pointer"
+                    >
                       <td className="py-3 px-4">
                         <p className="text-xs font-bold text-navy">
                           {task.approval_type.replace(/_/g, ' ')}
@@ -535,20 +690,33 @@ export default function HQApprovalsPage() {
                         {task.amount_inr ? formatINR(task.amount_inr) : '—'}
                       </td>
                       <td className="py-3 px-4">
-                        <SlaPill createdAt={task.createdAt} />
+                        <SlaPill createdAt={task.createdAt} status={task.status} />
                       </td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => openTaskDrawer(task)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                            allowed
-                              ? 'bg-brand hover:bg-brand-hover text-white'
-                              : 'border border-border text-slate-500 hover:bg-slate-50'
-                          }`}
-                        >
-                          {allowed ? 'Review' : 'View Only'}
-                        </button>
+                      <td
+                        className="py-3 px-4 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            title="Inspect Details & Logs"
+                            onClick={() => setInspectTask(task)}
+                            className="p-1.5 rounded-lg border border-border bg-surface hover:bg-slate-100 text-slate-600"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void openTaskDrawer(task)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                              allowed
+                                ? 'bg-brand hover:bg-brand-hover text-white'
+                                : 'border border-border text-slate-500 hover:bg-slate-50'
+                            }`}
+                          >
+                            {allowed ? 'Review' : 'View'}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -559,6 +727,7 @@ export default function HQApprovalsPage() {
         </div>
       </div>
 
+      {/* Review Drawer */}
       <SideDrawer
         open={Boolean(selectedTask)}
         onClose={() => setSelectedTask(null)}
@@ -632,7 +801,7 @@ export default function HQApprovalsPage() {
                         type="button"
                         disabled={busy}
                         onClick={() =>
-                          handleResolveConflict(conflictPair.incumbent!, conflictPair.contender)
+                          void handleResolveConflict(conflictPair.incumbent!, conflictPair.contender)
                         }
                         className="py-2.5 px-3 rounded-lg bg-navy hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-50"
                       >
@@ -643,7 +812,7 @@ export default function HQApprovalsPage() {
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        handleResolveConflict(conflictPair.contender!, conflictPair.incumbent)
+                        void handleResolveConflict(conflictPair.contender!, conflictPair.incumbent)
                       }
                       className="py-2.5 px-3 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold disabled:opacity-50"
                     >
@@ -713,27 +882,20 @@ export default function HQApprovalsPage() {
                 {(selectedTask.approval_type === 'PAYOUT_L2_FINANCE' ||
                   selectedTask.approval_type === 'KYC_L2_FINANCE' ||
                   selectedTask.approval_type === 'BANK_CHANGE_FREEZE') && (
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <SearchableSelect
+                      label="TDS Section (CA Confirmed)"
+                      value={tdsSection}
+                      onChange={(v) => {
+                        const val = v as '194H' | '194J' | 'EXEMPT';
+                        setTdsSection(val);
+                        setTdsRatePct(val === '194J' ? 10 : val === '194H' ? 5 : 0);
+                      }}
+                      options={TDS_SELECT_OPTIONS}
+                      compact
+                    />
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        TDS Section (CA Confirmed)
-                      </label>
-                      <select
-                        value={tdsSection}
-                        onChange={(e) => {
-                          const val = e.target.value as '194H' | '194J' | 'EXEMPT';
-                          setTdsSection(val);
-                          setTdsRatePct(val === '194J' ? 10 : val === '194H' ? 5 : 0);
-                        }}
-                        className="w-full px-3 py-2 rounded-lg border border-border text-xs bg-surface"
-                      >
-                        <option value="194H">Section 194H (Commission)</option>
-                        <option value="194J">Section 194J (Professional)</option>
-                        <option value="EXEMPT">Exempt / NA</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                         TDS Rate %
                       </label>
                       <input
@@ -743,7 +905,7 @@ export default function HQApprovalsPage() {
                         step={0.5}
                         value={tdsRatePct}
                         onChange={(e) => setTdsRatePct(Number(e.target.value))}
-                        className="w-full px-3 py-2 rounded-lg border border-border text-xs"
+                        className="w-full h-9 px-3 rounded-lg border border-border text-xs"
                       />
                     </div>
                   </div>
@@ -820,7 +982,7 @@ export default function HQApprovalsPage() {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => handleDecision('REJECTED')}
+                      onClick={() => void handleDecision('REJECTED')}
                       className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold disabled:opacity-50"
                     >
                       <XCircle className="w-4 h-4" />
@@ -829,7 +991,7 @@ export default function HQApprovalsPage() {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => handleDecision('APPROVED')}
+                      onClick={() => void handleDecision('APPROVED')}
                       className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold disabled:opacity-50"
                     >
                       <CheckCircle2 className="w-4 h-4" />
@@ -842,7 +1004,9 @@ export default function HQApprovalsPage() {
                   </div>
                 ) : (
                   <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 p-3 rounded-lg">
-                    This ticket requires <strong>{selectedTask.required_role}</strong> authority.
+                    {selectedTask.status === 'PENDING'
+                      ? `This ticket requires ${selectedTask.required_role} authority.`
+                      : `Decision recorded: ${selectedTask.status} (${selectedTask.decision_note || '—'})`}
                   </p>
                 )}
               </div>
@@ -850,6 +1014,47 @@ export default function HQApprovalsPage() {
           </div>
         )}
       </SideDrawer>
+
+      {/* Details + All Logs Modal */}
+      <RecordDetailModal
+        open={Boolean(inspectTask)}
+        onClose={() => setInspectTask(null)}
+        title={inspectTask ? inspectTask.approval_type.replace(/_/g, ' ') : ''}
+        subtitle={inspectTask ? `Target: ${inspectTask.target_collection}/${inspectTask.target_doc_id}` : ''}
+        badgeText={inspectTask?.status}
+        logTargetDocId={inspectTask?.target_doc_id}
+        logPartnerOrgId={inspectTask?.partnerOrgId}
+        fields={
+          inspectTask
+            ? [
+                { label: 'Ticket ID', value: inspectTask.id, mono: true },
+                { label: 'Partner Organization', value: partnerMap.get(inspectTask.partnerOrgId) || inspectTask.partnerOrgId },
+                { label: 'Required Role', value: inspectTask.required_role },
+                { label: 'Amount', value: inspectTask.amount_inr ? formatINR(inspectTask.amount_inr) : '—' },
+                { label: 'Submitted At (IST)', value: formatDateTimeIST(inspectTask.createdAt) },
+                { label: 'SLA Due At (IST)', value: formatDateTimeIST(inspectTask.sla_due_at) },
+                { label: 'Decided By UID', value: inspectTask.decided_by_uid || 'Pending', mono: true },
+                { label: 'Decided At (IST)', value: formatDateTimeIST(inspectTask.decided_at) },
+                { label: 'Decision Note', value: inspectTask.decision_note || '—', fullWidth: true },
+              ]
+            : []
+        }
+        footerActions={
+          inspectTask && canActOnTask(inspectTask) && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = inspectTask;
+                setInspectTask(null);
+                void openTaskDrawer(target);
+              }}
+              className="px-4 py-2 rounded-lg bg-brand text-white text-xs font-bold hover:bg-brand-hover"
+            >
+              Open Review &amp; Approve
+            </button>
+          )
+        }
+      />
     </AppShell>
   );
 }

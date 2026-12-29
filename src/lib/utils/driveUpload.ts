@@ -7,8 +7,16 @@ export type VaultCategory = 'PARTNER_INVOICE' | 'KYC_CHEQUE' | 'FORM_16A';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB ceiling for GAS Web App
 
+function getEndpoint(): string {
+  return (
+    process.env.NEXT_PUBLIC_DRIVE_UPLOAD_URL?.trim() ||
+    process.env.NEXT_PUBLIC_ADMIN_API_URL?.trim() ||
+    ''
+  );
+}
+
 export function isDriveUploaderConfigured(): boolean {
-  return Boolean(process.env.NEXT_PUBLIC_DRIVE_UPLOAD_URL?.trim());
+  return Boolean(getEndpoint());
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -34,7 +42,7 @@ export async function uploadFileToDriveVault(params: {
   category: VaultCategory;
   filePrefix: string;
 }): Promise<{ url: string; fileId: string; fileName: string }> {
-  const endpoint = process.env.NEXT_PUBLIC_DRIVE_UPLOAD_URL?.trim();
+  const endpoint = getEndpoint();
   if (!endpoint) {
     throw new Error(
       'Drive auto-uploader is not configured yet. Please paste a Google Drive link instead.'
@@ -59,11 +67,11 @@ export async function uploadFileToDriveVault(params: {
   const safePrefix = params.filePrefix.replace(/[^a-zA-Z0-9._-]/g, '_');
   const fileName = `${safePrefix}.${prepared.extension}`;
 
-  // text/plain avoids CORS OPTIONS preflight (required for Google Apps Script Web Apps)
   const resp = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({
+      action: 'UPLOAD_FILE',
       idToken,
       partnerOrgId: params.partnerOrgId,
       category: params.category,

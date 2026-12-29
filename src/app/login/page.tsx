@@ -376,11 +376,14 @@ export default function LoginPage() {
                 className="w-full h-[48px] inline-flex items-center justify-center gap-2 px-5 rounded-xl text-white text-sm font-bold shadow-lg shadow-emerald-900/20 hover:brightness-105 active:scale-[0.98] transition-all disabled:opacity-60 awf-btn-shine"
               >
                 {submitting ? (
-                  <img
-                    src="/logo-mark.png"
-                    alt=""
-                    className="w-5 h-5 rounded-full bg-white p-0.5 awf-logo-spin-circle"
-                  />
+                  <span className="relative w-6 h-6 inline-flex items-center justify-center">
+                    <span className="absolute inset-0 rounded-full border-2 border-white/30 border-t-amber-300 animate-spin" />
+                    <img
+                      src="/logo-mark.png"
+                      alt=""
+                      className="w-4 h-4 rounded-full bg-white p-0.5 object-contain"
+                    />
+                  </span>
                 ) : null}
                 <span>
                   {submitting

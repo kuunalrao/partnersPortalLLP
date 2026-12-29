@@ -14,8 +14,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Lock,
+  Search,
+  RotateCcw,
 } from 'lucide-react';
 import { AppShell, SideDrawer } from '@/components/shell/AppShell';
+import { SearchableSelect, type SelectOption } from '@/components/ui/SearchableSelect';
+import {
+  DateRangeFilter,
+  EMPTY_DATE_RANGE,
+  isDateStringInRange,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilter';
+import { RecordDetailModal } from '@/components/ui/RecordDetailModal';
 import { useAuth } from '@/context/AuthContext';
 import { db } from '@/lib/firebase/config';
 import { localDb } from '@/lib/db/dexie';
@@ -23,7 +33,7 @@ import { generateBusinessCode } from '@/lib/utils/lockKey';
 import { queueAlert } from '@/lib/utils/alertQueue';
 import { appendAuditLog } from '@/lib/utils/auditLog';
 import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
-import { daysRemaining, formatDateIST, formatINR } from '@/lib/utils/format';
+import { daysRemaining, formatDateIST, formatDateTimeIST, formatINR } from '@/lib/utils/format';
 import type {
   ApprovalQueueDoc,
   CommissionLedgerDoc,
@@ -32,8 +42,36 @@ import type {
 
 const PAGE_SIZE = 20;
 
+const LEDGER_STATUS_OPTIONS: SelectOption[] = [
+  { value: 'ALL', label: 'All Ledger Statuses' },
+  { value: 'ACCRUED_ESTIMATE', label: 'Accrued Estimate' },
+  { value: 'CLIENT_PAID_ELIGIBLE', label: 'Eligible to Invoice' },
+  { value: 'INVOICE_SUBMITTED', label: 'Invoice Submitted' },
+  { value: 'L1_OPS_CHECKED', label: 'L1 Ops Checked' },
+  { value: 'L2_FINANCE_APPROVED', label: 'L2 Finance Approved' },
+  { value: 'L3_FOUNDER_RELEASED', label: 'L3 Founder Released' },
+  { value: 'PAID', label: 'Paid (UTR Recorded)' },
+  { value: 'CLAWBACK_ADJUSTED', label: 'Clawback Adjusted' },
+  { value: 'FORFEITED_60D', label: 'Forfeited (60D)' },
+];
+
+const ENTRY_TYPE_OPTIONS: SelectOption[] = [
+  { value: 'ALL', label: 'All Entry Types' },
+  { value: 'RECURRING_COMM', label: 'Recurring Commission' },
+  { value: 'CLIENT_REF_CREDIT', label: 'Client Referral Credit' },
+  { value: 'CLAWBACK_DEBIT', label: 'Clawback Debit' },
+  { value: 'BONUS_P3', label: 'Bonus P3 Module' },
+];
+
+const TDS_FILTER_OPTIONS: SelectOption[] = [
+  { value: 'ALL', label: 'All TDS Sections' },
+  { value: '194H', label: 'Section 194H' },
+  { value: '194J', label: 'Section 194J' },
+  { value: 'NA', label: 'NA / Pending' },
+];
+
 export default function PayoutsLedgerPage() {
-  const { user, role, partnerOrgId } = useAuth();
+  const { user, role, partnerOrgId, isHQ } = useAuth();
 
   const partnerOrg = useLiveQuery(
     async () => (localDb && partnerOrgId ? localDb.partners.get(partnerOrgId) : undefined),
@@ -41,28 +79,26 @@ export default function PayoutsLedgerPage() {
   );
 
   const ledger = useLiveQuery(
-    async () =>
-      localDb && partnerOrgId
-        ? localDb.commission_ledger
-            .where('partnerOrgId')
-            .equals(partnerOrgId)
-            .reverse()
-            .sortBy('billing_month')
-        : [],
-    [partnerOrgId],
+    async () => {
+      if (!localDb || !partnerOrgId) return [];
+      const rows = isHQ
+        ? await localDb.commission_ledger.toArray()
+        : await localDb.commission_ledger.where('partnerOrgId').equals(partnerOrgId).toArray();
+      return rows.sort((a, b) => b.billing_month.localeCompare(a.billing_month));
+    },
+    [partnerOrgId, isHQ],
     []
   );
 
   const invoices = useLiveQuery(
-    async () =>
-      localDb && partnerOrgId && role !== 'client_referrer'
-        ? localDb.partner_invoices
-            .where('partnerOrgId')
-            .equals(partnerOrgId)
-            .reverse()
-            .sortBy('updatedAt')
-        : [],
-    [partnerOrgId, role],
+    async () => {
+      if (!localDb || !partnerOrgId || role === 'client_referrer') return [];
+      const rows = isHQ
+        ? await localDb.partner_invoices.toArray()
+        : await localDb.partner_invoices.where('partnerOrgId').equals(partnerOrgId).toArray();
+      return rows.sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+    [partnerOrgId, role, isHQ],
     []
   );
 
@@ -71,6 +107,19 @@ export default function PayoutsLedgerPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [page, setPage] = useState(1);
 
+  // Filters
+  const [search, setSearch] = useState('');
+  const [monthFilter, setMonthFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [typeFilter, setTypeFilter] = useState('ALL');
+  const [tdsFilter, setTdsFilter] = useState('ALL');
+  const [dateRange, setDateRange] = useState<DateRangeValue>(EMPTY_DATE_RANGE);
+
+  // Click-to-Inspect Modals
+  const [inspectRow, setInspectRow] = useState<CommissionLedgerDoc | null>(null);
+  const [inspectInv, setInspectInv] = useState<PartnerInvoiceDoc | null>(null);
+
+  // Invoice submission state
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [chargeGst, setChargeGst] = useState(true);
@@ -83,6 +132,17 @@ export default function PayoutsLedgerPage() {
   const isReferrer = role === 'client_referrer';
   const isFrozen = Boolean(partnerOrg?.payout_freeze);
 
+  const monthOptions: SelectOption[] = useMemo(() => {
+    const set = new Set<string>();
+    ledger.forEach((l) => {
+      if (l.billing_month) set.add(l.billing_month);
+    });
+    return [
+      { value: 'ALL', label: 'All Billing Months' },
+      ...Array.from(set).sort().reverse().map((m) => ({ value: m, label: m })),
+    ];
+  }, [ledger]);
+
   const claimedLedgerIds = useMemo(() => {
     const set = new Set<string>();
     for (const inv of invoices) {
@@ -93,13 +153,51 @@ export default function PayoutsLedgerPage() {
     return set;
   }, [invoices]);
 
+  const filteredLedger = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return ledger.filter((r) => {
+      if (monthFilter !== 'ALL' && r.billing_month !== monthFilter) return false;
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      if (typeFilter !== 'ALL' && r.entry_type !== typeFilter) return false;
+      if (tdsFilter !== 'ALL' && r.tds_section !== tdsFilter) return false;
+      if (!isDateStringInRange(r.client_paid_date || r.billing_month, dateRange)) return false;
+      if (q) {
+        const hay = `${r.entry_code} ${r.billing_month} ${r.utr_number || ''} ${r.status}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [ledger, monthFilter, statusFilter, typeFilter, tdsFilter, dateRange, search]);
+
+  const filteredInvoices = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return invoices.filter((inv) => {
+      if (!isDateStringInRange(inv.invoice_date, dateRange)) return false;
+      if (q) {
+        const hay = `${inv.invoice_number} ${inv.utr_number || ''} ${inv.status}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [invoices, dateRange, search]);
+
+  const resetFilters = () => {
+    setSearch('');
+    setMonthFilter('ALL');
+    setStatusFilter('ALL');
+    setTypeFilter('ALL');
+    setTdsFilter('ALL');
+    setDateRange(EMPTY_DATE_RANGE);
+    setPage(1);
+  };
+
   const summary = useMemo(() => {
     let accrued = 0;
     let eligible = 0;
     let processing = 0;
     let paidYtd = 0;
 
-    for (const row of ledger) {
+    for (const row of filteredLedger) {
       const amt = row.gross_commission_inr || 0;
       if (row.status === 'ACCRUED_ESTIMATE') accrued += amt;
       else if (row.status === 'CLIENT_PAID_ELIGIBLE' && !claimedLedgerIds.has(row.id)) {
@@ -116,7 +214,7 @@ export default function PayoutsLedgerPage() {
       }
     }
     return { accrued, eligible, processing, paidYtd };
-  }, [ledger, claimedLedgerIds]);
+  }, [filteredLedger, claimedLedgerIds]);
 
   const invoiceById = useMemo(() => {
     const map = new Map<string, PartnerInvoiceDoc>();
@@ -293,20 +391,16 @@ export default function PayoutsLedgerPage() {
     }
   };
 
-  const totalPages = Math.max(1, Math.ceil(ledger.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredLedger.length / PAGE_SIZE));
   const pagedLedger = useMemo(() => {
     const start = (page - 1) * PAGE_SIZE;
-    return ledger.slice(start, start + PAGE_SIZE);
-  }, [ledger, page]);
+    return filteredLedger.slice(start, start + PAGE_SIZE);
+  }, [filteredLedger, page]);
 
   return (
     <AppShell
       pageTitle={isReferrer ? 'Referral Credit Ledger' : 'Commission Ledger & TDS Vault'}
-      pageSubtitle={
-        isReferrer
-          ? 'Track INR 10,000 invoice credits and complimentary Bonus P3 modules'
-          : '60-day invoicing SLA, GST/TDS tracking, UTR records, and Form 16A downloads'
-      }
+      pageSubtitle="60-day invoicing SLA, GST/TDS tracking, UTR records — click any row for full details & logs"
       allowedRoles={['partner_admin', 'client_referrer', 'super_admin']}
       headerActions={
         !isReferrer ? (
@@ -317,12 +411,10 @@ export default function PayoutsLedgerPage() {
               setFeedback(null);
               setDrawerOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs sm:text-sm font-semibold disabled:opacity-45 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white text-brand-ink hover:bg-slate-50 text-xs sm:text-sm font-bold shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Upload className="w-4 h-4" />
-            <span>
-              Submit Invoice {selectedIds.length > 0 ? `(${selectedIds.length})` : ''}
-            </span>
+            <span>Submit Invoice {selectedIds.length > 0 ? `(${selectedIds.length})` : ''}</span>
           </button>
         ) : undefined
       }
@@ -354,39 +446,101 @@ export default function PayoutsLedgerPage() {
         </div>
       )}
 
+      {/* Top Summary Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
         <div className="awf-card p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Accrued Estimate
-          </p>
-          <p className="text-2xl font-bold text-navy mt-1.5">{formatINR(summary.accrued)}</p>
-          <p className="text-xs text-slate-500 mt-1">Pending client retainer clearance</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Accrued Estimate</p>
+          <p className="text-2xl font-bold font-display text-navy mt-1.5">{formatINR(summary.accrued)}</p>
         </div>
-
         <div className="awf-card p-5 border-brand/35">
-          <p className="text-xs font-semibold uppercase tracking-wider text-brand-ink">
-            Eligible to Invoice
-          </p>
-          <p className="text-2xl font-bold text-brand-ink mt-1.5">
-            {formatINR(summary.eligible)}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {isReferrer ? 'Ready to apply on Month 2 invoice' : 'Select rows below to upload PDF'}
-          </p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-brand-ink">Eligible to Invoice</p>
+          <p className="text-2xl font-bold font-display text-brand-ink mt-1.5">{formatINR(summary.eligible)}</p>
+        </div>
+        <div className="awf-card p-5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Processing (L1–L3)</p>
+          <p className="text-2xl font-bold font-display text-navy mt-1.5">{formatINR(summary.processing)}</p>
+        </div>
+        <div className="awf-card p-5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Paid YTD (Net)</p>
+          <p className="text-2xl font-bold font-display text-navy mt-1.5">{formatINR(summary.paidYtd)}</p>
+        </div>
+      </div>
+
+      {/* Searchable Multi-Filters + Date Filter */}
+      <div className="awf-card p-4 mb-5 space-y-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Search Ledger / Invoices
+            </label>
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                placeholder="Entry code, invoice no., UTR..."
+                className="w-full h-10 pl-9 pr-3 rounded-lg border border-border text-xs sm:text-sm"
+              />
+            </div>
+          </div>
+
+          <SearchableSelect
+            label="Billing Month"
+            value={monthFilter}
+            onChange={(v) => { setMonthFilter(v); setPage(1); }}
+            options={monthOptions}
+            clearable
+          />
+
+          <SearchableSelect
+            label="Status"
+            value={statusFilter}
+            onChange={(v) => { setStatusFilter(v); setPage(1); }}
+            options={LEDGER_STATUS_OPTIONS}
+            clearable
+          />
+
+          <SearchableSelect
+            label="Entry Type"
+            value={typeFilter}
+            onChange={(v) => { setTypeFilter(v); setPage(1); }}
+            options={ENTRY_TYPE_OPTIONS}
+            clearable
+          />
         </div>
 
-        <div className="awf-card p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Processing (L1–L3)
-          </p>
-          <p className="text-2xl font-bold text-navy mt-1.5">{formatINR(summary.processing)}</p>
-          <p className="text-xs text-slate-500 mt-1">Ops, Finance CA &amp; Founder release</p>
-        </div>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-2 border-t border-border/70">
+          <div className="md:col-span-5">
+            <DateRangeFilter
+              label="Billing / Paid Date Range"
+              value={dateRange}
+              onChange={(r) => { setDateRange(r); setPage(1); }}
+              compact
+            />
+          </div>
 
-        <div className="awf-card p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Paid YTD</p>
-          <p className="text-2xl font-bold text-navy mt-1.5">{formatINR(summary.paidYtd)}</p>
-          <p className="text-xs text-slate-500 mt-1">Net bank transfers (post-TDS)</p>
+          <div className="md:col-span-5">
+            <SearchableSelect
+              label="TDS Section"
+              value={tdsFilter}
+              onChange={(v) => { setTdsFilter(v); setPage(1); }}
+              options={TDS_FILTER_OPTIONS}
+              clearable
+              compact
+            />
+          </div>
+
+          <div className="md:col-span-2 flex justify-end">
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="w-full inline-flex items-center justify-center gap-1 px-3 h-9 rounded-lg border border-border bg-surface hover:bg-slate-50 text-xs font-semibold text-slate-600"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -401,7 +555,7 @@ export default function PayoutsLedgerPage() {
                 : 'bg-surface text-slate-600 border-border hover:bg-slate-50'
             }`}
           >
-            Commission Ledger ({ledger.length})
+            Commission Ledger ({filteredLedger.length})
           </button>
           <button
             type="button"
@@ -412,7 +566,7 @@ export default function PayoutsLedgerPage() {
                 : 'bg-surface text-slate-600 border-border hover:bg-slate-50'
             }`}
           >
-            Tax Invoices &amp; Form 16A Vault ({invoices.length})
+            Tax Invoices &amp; Form 16A Vault ({filteredInvoices.length})
           </button>
         </div>
       )}
@@ -438,7 +592,7 @@ export default function PayoutsLedgerPage() {
                   <tr>
                     <td colSpan={8} className="py-12 text-center text-sm text-slate-500">
                       <Wallet className="w-7 h-7 text-slate-400 mx-auto mb-2" />
-                      No commission ledger entries recorded yet.
+                      No commission ledger entries match these filters.
                     </td>
                   </tr>
                 ) : (
@@ -452,9 +606,13 @@ export default function PayoutsLedgerPage() {
                     const alreadyClaimed = claimedLedgerIds.has(row.id);
 
                     return (
-                      <tr key={row.id} className="hover:bg-slate-50/70">
+                      <tr
+                        key={row.id}
+                        onClick={() => setInspectRow(row)}
+                        className="hover:bg-slate-50/80 cursor-pointer"
+                      >
                         {!isReferrer && (
-                          <td className="py-3 px-4">
+                          <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
                             <input
                               type="checkbox"
                               disabled={!selectable}
@@ -465,9 +623,7 @@ export default function PayoutsLedgerPage() {
                           </td>
                         )}
                         <td className="py-3 px-4">
-                          <p className="font-mono text-xs font-semibold text-navy">
-                            {row.entry_code}
-                          </p>
+                          <p className="font-mono text-xs font-semibold text-navy">{row.entry_code}</p>
                           <p className="text-[11px] text-slate-500">
                             Month {row.month_index} &bull; {row.entry_type.replace(/_/g, ' ')}
                           </p>
@@ -517,7 +673,7 @@ export default function PayoutsLedgerPage() {
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
+                        <td className="py-3 px-4 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-navy">
                             {alreadyClaimed && row.status === 'CLIENT_PAID_ELIGIBLE'
                               ? 'INVOICE SUBMITTED'
@@ -528,31 +684,15 @@ export default function PayoutsLedgerPage() {
                               UTR: {row.utr_number}
                             </p>
                           )}
-                          {row.status === 'PAID' && linkedInvoice && (
-                            <div className="flex items-center gap-2 mt-1">
-                              {linkedInvoice.form_16a_pdf_url && (
-                                <a
-                                  href={linkedInvoice.form_16a_pdf_url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand hover:underline"
-                                >
-                                  <Download className="w-3 h-3" />
-                                  Form 16A
-                                </a>
-                              )}
-                              {linkedInvoice.payment_advice_url && (
-                                <a
-                                  href={linkedInvoice.payment_advice_url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:underline"
-                                >
-                                  <FileText className="w-3 h-3" />
-                                  Advice
-                                </a>
-                              )}
-                            </div>
+                          {row.status === 'PAID' && linkedInvoice?.form_16a_pdf_url && (
+                            <a
+                              href={linkedInvoice.form_16a_pdf_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand hover:underline mt-1"
+                            >
+                              <Download className="w-3 h-3" /> Form 16A
+                            </a>
                           )}
                         </td>
                       </tr>
@@ -565,7 +705,7 @@ export default function PayoutsLedgerPage() {
 
           <div className="px-4 py-3 border-t border-border flex items-center justify-between text-xs text-slate-600">
             <span>
-              Page {page} of {totalPages} ({ledger.length} entries)
+              Page {page} of {totalPages} ({filteredLedger.length} entries)
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -602,15 +742,19 @@ export default function PayoutsLedgerPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border text-sm">
-                {invoices.length === 0 ? (
+                {filteredInvoices.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-sm text-slate-500">
-                      No tax invoices uploaded yet.
+                      No tax invoices match these filters.
                     </td>
                   </tr>
                 ) : (
-                  invoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-slate-50/70">
+                  filteredInvoices.map((inv) => (
+                    <tr
+                      key={inv.id}
+                      onClick={() => setInspectInv(inv)}
+                      className="hover:bg-slate-50/80 cursor-pointer"
+                    >
                       <td className="py-3 px-4 font-mono text-xs font-semibold text-navy">
                         {inv.invoice_number}
                         <p className="font-sans text-[11px] font-normal text-slate-500">
@@ -625,12 +769,8 @@ export default function PayoutsLedgerPage() {
                         </p>
                       </td>
                       <td className="py-3 px-4 text-xs">
-                        <p className="font-semibold text-emerald-700">
-                          {formatINR(inv.net_transfer_inr)}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          TDS: {formatINR(inv.tds_amount_inr)}
-                        </p>
+                        <p className="font-semibold text-emerald-700">{formatINR(inv.net_transfer_inr)}</p>
+                        <p className="text-[11px] text-slate-500">TDS: {formatINR(inv.tds_amount_inr)}</p>
                       </td>
                       <td className="py-3 px-4 text-xs">
                         <span className="px-2 py-0.5 rounded bg-slate-100 text-navy font-semibold text-[11px]">
@@ -642,7 +782,7 @@ export default function PayoutsLedgerPage() {
                           </p>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-xs">
+                      <td className="py-3 px-4 text-xs" onClick={(e) => e.stopPropagation()}>
                         <div className="flex flex-wrap items-center gap-3">
                           <a
                             href={inv.invoice_pdf_url}
@@ -662,16 +802,6 @@ export default function PayoutsLedgerPage() {
                               <Download className="w-3.5 h-3.5" /> Form 16A
                             </a>
                           )}
-                          {inv.payment_advice_url && (
-                            <a
-                              href={inv.payment_advice_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:underline"
-                            >
-                              <Download className="w-3.5 h-3.5" /> Advice
-                            </a>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -683,6 +813,7 @@ export default function PayoutsLedgerPage() {
         </div>
       )}
 
+      {/* Invoice Submission Drawer */}
       <SideDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
@@ -698,9 +829,7 @@ export default function PayoutsLedgerPage() {
               {selectedEntries.map((item) => (
                 <div key={item.id} className="flex items-center justify-between">
                   <span className="font-mono">{item.entry_code}</span>
-                  <span className="font-semibold text-navy">
-                    {formatINR(item.gross_commission_inr)}
-                  </span>
+                  <span className="font-semibold text-navy">{formatINR(item.gross_commission_inr)}</span>
                 </div>
               ))}
             </div>
@@ -717,10 +846,6 @@ export default function PayoutsLedgerPage() {
                 <span>Invoice Gross Total</span>
                 <span>{formatINR(invoiceMath.grossTotal)}</span>
               </div>
-              <p className="text-[11px] text-slate-500 pt-1">
-                Estimated TDS (Section 194H / 194J confirmed by CA at L2): ~
-                {formatINR(invoiceMath.estimatedTds)}
-              </p>
             </div>
           </div>
 
@@ -735,20 +860,18 @@ export default function PayoutsLedgerPage() {
                 value={invoiceNumber}
                 onChange={(e) => setInvoiceNumber(e.target.value)}
                 placeholder="e.g., INV/2026-27/014"
-                className="w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+                className="w-full px-3 py-2.5 rounded-lg border border-border text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Invoice Date *
-              </label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Invoice Date *</label>
               <input
                 type="date"
                 required
                 value={invoiceDate}
                 onChange={(e) => setInvoiceDate(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+                className="w-full px-3 py-2.5 rounded-lg border border-border text-sm"
               />
             </div>
 
@@ -772,7 +895,7 @@ export default function PayoutsLedgerPage() {
                     type="file"
                     accept="application/pdf"
                     onChange={(e) => setPdfFile(e.target.files?.[0] || null)}
-                    className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-border file:text-xs file:font-semibold file:bg-slate-50 file:text-navy hover:file:bg-slate-100"
+                    className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-border file:text-xs file:font-semibold file:bg-slate-50"
                   />
                 </div>
               )}
@@ -789,7 +912,7 @@ export default function PayoutsLedgerPage() {
                   value={pdfDriveUrl}
                   onChange={(e) => setPdfDriveUrl(e.target.value)}
                   placeholder="https://drive.google.com/file/d/..."
-                  className="w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+                  className="w-full px-3 py-2.5 rounded-lg border border-border text-sm"
                 />
               </div>
             </div>
@@ -805,6 +928,83 @@ export default function PayoutsLedgerPage() {
           </button>
         </form>
       </SideDrawer>
+
+      {/* Ledger Row Details + All Logs Modal */}
+      <RecordDetailModal
+        open={Boolean(inspectRow)}
+        onClose={() => setInspectRow(null)}
+        title={inspectRow?.entry_code || ''}
+        subtitle={inspectRow ? `Billing Month: ${inspectRow.billing_month} • Month ${inspectRow.month_index}` : ''}
+        badgeText={inspectRow?.status}
+        logTargetDocId={inspectRow?.id}
+        fields={
+          inspectRow
+            ? [
+                { label: 'Entry Code', value: inspectRow.entry_code, mono: true },
+                { label: 'Entry Type', value: inspectRow.entry_type.replace(/_/g, ' ') },
+                { label: 'Client Base Collected (Ex-GST)', value: formatINR(inspectRow.client_collected_base_inr) },
+                { label: 'Client GST Excluded', value: formatINR(inspectRow.client_gst_excluded_inr) },
+                { label: 'Commission Rate', value: `${inspectRow.commission_pct}%` },
+                { label: 'Gross Commission', value: formatINR(inspectRow.gross_commission_inr) },
+                { label: 'TDS Section & Amount', value: `${inspectRow.tds_section} — ${formatINR(inspectRow.tds_deducted_inr)}` },
+                { label: 'Net Payable', value: formatINR(inspectRow.net_payable_inr) },
+                { label: '60-Day Invoice Deadline', value: formatDateIST(inspectRow.invoice_deadline_ms) },
+                { label: 'UTR Number', value: inspectRow.utr_number || 'Pending', mono: true },
+                { label: 'Paid At (IST)', value: formatDateTimeIST(inspectRow.paid_at) },
+                { label: 'Created At (IST)', value: formatDateTimeIST(inspectRow.createdAt) },
+              ]
+            : []
+        }
+      />
+
+      {/* Invoice Details + All Logs Modal */}
+      <RecordDetailModal
+        open={Boolean(inspectInv)}
+        onClose={() => setInspectInv(null)}
+        title={inspectInv ? `Invoice ${inspectInv.invoice_number}` : ''}
+        subtitle={inspectInv ? `Date: ${inspectInv.invoice_date}` : ''}
+        badgeText={inspectInv?.status}
+        logTargetDocId={inspectInv?.id}
+        fields={
+          inspectInv
+            ? [
+                { label: 'Invoice Number', value: inspectInv.invoice_number, mono: true },
+                { label: 'Invoice Date', value: inspectInv.invoice_date },
+                { label: 'Subtotal (Ex-GST)', value: formatINR(inspectInv.subtotal_inr) },
+                { label: 'GST (18%)', value: formatINR(inspectInv.gst_amount_inr) },
+                { label: 'Gross Total', value: formatINR(inspectInv.gross_total_inr) },
+                { label: 'TDS Deducted', value: formatINR(inspectInv.tds_amount_inr) },
+                { label: 'Net Bank Transfer', value: formatINR(inspectInv.net_transfer_inr) },
+                { label: 'UTR Reference', value: inspectInv.utr_number || 'Pending', mono: true },
+                { label: 'Linked Ledger Entries', value: inspectInv.ledger_entry_ids.join(', '), fullWidth: true, mono: true },
+              ]
+            : []
+        }
+        footerActions={
+          inspectInv && (
+            <>
+              <a
+                href={inspectInv.invoice_pdf_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand text-white text-xs font-bold hover:bg-brand-hover"
+              >
+                <FileText className="w-3.5 h-3.5" /> Open Invoice PDF
+              </a>
+              {inspectInv.form_16a_pdf_url && (
+                <a
+                  href={inspectInv.form_16a_pdf_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-navy text-white text-xs font-bold"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download Form 16A
+                </a>
+              )}
+            </>
+          )
+        }
+      />
     </AppShell>
   );
 }

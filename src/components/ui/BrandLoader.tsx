@@ -11,8 +11,9 @@ interface BrandLoaderProps {
 }
 
 /**
- * Executive Circular Spinning AUTOWORKFLOW™ Logo Loader.
- * Renders a crisp white circular emblem with smooth spinning logo + dual orbital halo rings.
+ * Executive Circular Loader:
+ * AUTOWORKFLOW™ logo remains 100% upright and stable in the center while
+ * only the outer orbital rings and ambient pulse halo spin smoothly around it.
  */
 export function BrandLoader({
   title = 'AUTOWORKFLOW™',
@@ -43,14 +44,14 @@ export function BrandLoader({
         {/* Inner counter-spinning accent ring */}
         <span className="awf-loader-ring-inner" aria-hidden="true" />
 
-        {/* Crisp white circular disc with spinning AUTOWORKFLOW emblem */}
+        {/* Crisp white circular disc with STABLE upright AUTOWORKFLOW emblem */}
         <div
           className={`relative z-10 w-[82%] h-[82%] rounded-full bg-white shadow-lg border border-slate-200/80 flex items-center justify-center overflow-hidden ${imgPadClass}`}
         >
           <img
             src="/logo-mark.png"
             alt="AUTOWORKFLOW"
-            className="w-full h-full object-contain awf-logo-spin-circle"
+            className="w-full h-full object-contain"
           />
         </div>
       </div>

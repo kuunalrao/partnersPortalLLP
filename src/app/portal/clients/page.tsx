@@ -9,14 +9,52 @@ import {
   CheckCircle2,
   Clock,
   Lock,
+  Search,
+  RotateCcw,
 } from 'lucide-react';
 import { AppShell } from '@/components/shell/AppShell';
+import { SearchableSelect, type SelectOption } from '@/components/ui/SearchableSelect';
+import {
+  DateRangeFilter,
+  EMPTY_DATE_RANGE,
+  isDateStringInRange,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilter';
+import { RecordDetailModal } from '@/components/ui/RecordDetailModal';
 import { useAuth } from '@/context/AuthContext';
 import { localDb } from '@/lib/db/dexie';
-import { formatINR } from '@/lib/utils/format';
+import { formatDateTimeIST, formatINR } from '@/lib/utils/format';
 import type { ActiveRetainerDoc } from '@/types/partnerSchema';
 
-type StatusFilter = 'ALL' | 'ACTIVE' | 'AWAITING_M1' | 'CAP_COMPLETED' | 'CLAWBACK_FLAGGED';
+const STATUS_OPTIONS: SelectOption[] = [
+  { value: 'ALL', label: 'All Retainer Statuses' },
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'AWAITING_M1', label: 'Awaiting M1 Payment' },
+  { value: 'CAP_COMPLETED', label: '12m Cap Completed' },
+  { value: 'CLAWBACK_FLAGGED', label: 'Clawback Flagged' },
+  { value: 'CHURNED', label: 'Churned' },
+];
+
+const CONTRACT_OPTIONS: SelectOption[] = [
+  { value: 'ALL', label: 'All Contract Tiers' },
+  { value: 'STANDARD_35K', label: 'Standard INR 35k' },
+  { value: 'ENTERPRISE_SOW', label: 'Enterprise SOW' },
+];
+
+const RATE_OPTIONS: SelectOption[] = [
+  { value: 'ALL', label: 'All Commission Rates' },
+  { value: '10', label: '10% Tier 1' },
+  { value: '15', label: '15% Tier 2' },
+  { value: '0', label: 'Flat Credit / Bonus P3' },
+];
+
+const CAP_OPTIONS: SelectOption[] = [
+  { value: 'ALL', label: 'All Cap Stages' },
+  { value: 'M0', label: '0 Months Paid (M1 Pending)' },
+  { value: 'M1_9', label: 'Months 1–9 Active' },
+  { value: 'M10_11', label: 'Months 10–11 (Near Cap)' },
+  { value: 'M12', label: 'Month 12 Completed' },
+];
 
 function currentYearMonthIST(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -30,28 +68,36 @@ function currentYearMonthIST(): string {
 }
 
 export default function ActiveClientsPage() {
-  const { role, partnerOrgId } = useAuth();
-  const [filter, setFilter] = useState<StatusFilter>('ALL');
+  const { role, partnerOrgId, isHQ } = useAuth();
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [contractFilter, setContractFilter] = useState('ALL');
+  const [rateFilter, setRateFilter] = useState('ALL');
+  const [capFilter, setCapFilter] = useState('ALL');
+  const [dateRange, setDateRange] = useState<DateRangeValue>(EMPTY_DATE_RANGE);
+  const [inspectRet, setInspectRet] = useState<ActiveRetainerDoc | null>(null);
 
   const retainers = useLiveQuery(
-    async () =>
-      localDb && partnerOrgId
-        ? localDb.active_retainers
-            .where('partnerOrgId')
-            .equals(partnerOrgId)
-            .reverse()
-            .sortBy('updatedAt')
-        : [],
-    [partnerOrgId],
+    async () => {
+      if (!localDb || !partnerOrgId) return [];
+      const rows = isHQ
+        ? await localDb.active_retainers.toArray()
+        : await localDb.active_retainers.where('partnerOrgId').equals(partnerOrgId).toArray();
+      return rows.sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+    [partnerOrgId, isHQ],
     []
   );
 
   const ledger = useLiveQuery(
-    async () =>
-      localDb && partnerOrgId
-        ? localDb.commission_ledger.where('partnerOrgId').equals(partnerOrgId).toArray()
-        : [],
-    [partnerOrgId],
+    async () => {
+      if (!localDb || !partnerOrgId) return [];
+      return isHQ
+        ? localDb.commission_ledger.toArray()
+        : localDb.commission_ledger.where('partnerOrgId').equals(partnerOrgId).toArray();
+    },
+    [partnerOrgId, isHQ],
     []
   );
 
@@ -68,9 +114,35 @@ export default function ActiveClientsPage() {
   }, [ledger]);
 
   const filtered = useMemo(() => {
-    if (filter === 'ALL') return retainers;
-    return retainers.filter((r) => r.status === filter);
-  }, [retainers, filter]);
+    const q = search.trim().toLowerCase();
+    return retainers.filter((r) => {
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      if (contractFilter !== 'ALL' && r.contract_type !== contractFilter) return false;
+      if (rateFilter !== 'ALL' && String(r.commission_pct_locked) !== rateFilter) return false;
+      if (!isDateStringInRange(r.billing_start_month, dateRange)) return false;
+
+      const m = r.months_paid_count || 0;
+      if (capFilter === 'M0' && m !== 0) return false;
+      if (capFilter === 'M1_9' && !(m >= 1 && m <= 9)) return false;
+      if (capFilter === 'M10_11' && !(m >= 10 && m <= 11)) return false;
+      if (capFilter === 'M12' && m < 12) return false;
+
+      if (q) {
+        const hay = `${r.retainer_code} ${r.client_display_name} ${r.billing_start_month}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [retainers, statusFilter, contractFilter, rateFilter, capFilter, dateRange, search]);
+
+  const resetFilters = () => {
+    setSearch('');
+    setStatusFilter('ALL');
+    setContractFilter('ALL');
+    setRateFilter('ALL');
+    setCapFilter('ALL');
+    setDateRange(EMPTY_DATE_RANGE);
+  };
 
   const summary = useMemo(() => {
     const activeCount = retainers.filter((r) => r.status === 'ACTIVE').length;
@@ -88,29 +160,25 @@ export default function ActiveClientsPage() {
       case 'ACTIVE':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Active
+            <CheckCircle2 className="w-3.5 h-3.5" /> Active
           </span>
         );
       case 'AWAITING_M1':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-            <Clock className="w-3.5 h-3.5" />
-            Awaiting M1 Payment
+            <Clock className="w-3.5 h-3.5" /> Awaiting M1
           </span>
         );
       case 'CAP_COMPLETED':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-border">
-            <Lock className="w-3.5 h-3.5" />
-            12m Cap Completed (M13+ INR 0)
+            <Lock className="w-3.5 h-3.5" /> 12m Cap Done
           </span>
         );
       case 'CLAWBACK_FLAGGED':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200">
-            <AlertTriangle className="w-3.5 h-3.5" />
-            Clawback Flagged
+            <AlertTriangle className="w-3.5 h-3.5" /> Clawback Flagged
           </span>
         );
       default:
@@ -122,10 +190,17 @@ export default function ActiveClientsPage() {
     }
   };
 
+  const inspectRetLedger = useMemo(() => {
+    if (!inspectRet) return [];
+    return ledger
+      .filter((l) => l.retainer_id === inspectRet.id)
+      .sort((a, b) => a.month_index - b.month_index);
+  }, [inspectRet, ledger]);
+
   return (
     <AppShell
       pageTitle="Active Clients & 12-Month Cap"
-      pageSubtitle="Converted retainers, locked commission tiers, and milestone tracking (client contact details masked)"
+      pageSubtitle="Converted retainers, locked commission tiers, and milestone tracking — click any card for details & logs"
       allowedRoles={['partner_admin', 'client_referrer', 'super_admin']}
     >
       {/* Top Rollup Cards */}
@@ -134,7 +209,7 @@ export default function ActiveClientsPage() {
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
             Active Retained Clients
           </p>
-          <p className="text-2xl font-bold text-navy mt-1.5">{summary.activeCount}</p>
+          <p className="text-2xl font-bold font-display text-navy mt-1.5">{summary.activeCount}</p>
           <p className="text-xs text-slate-500 mt-1">
             {summary.activeCount >= 3
               ? 'Tier-2 Co-Sell threshold met (3+ active)'
@@ -146,59 +221,104 @@ export default function ActiveClientsPage() {
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
             Active Base MRR (Ex-GST)
           </p>
-          <p className="text-2xl font-bold text-navy mt-1.5">
+          <p className="text-2xl font-bold font-display text-navy mt-1.5">
             {formatINR(summary.monthlyBaseMrr)}
           </p>
-          <p className="text-xs text-slate-500 mt-1">
-            Excludes 18% GST and 3rd-party cloud/API usage
-          </p>
+          <p className="text-xs text-slate-500 mt-1">Excludes 18% GST and 3rd-party cloud/API usage</p>
         </div>
 
         <div className="awf-card p-5">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
             12-Month Cap Completed
           </p>
-          <p className="text-2xl font-bold text-navy mt-1.5">{summary.capDoneCount}</p>
-          <p className="text-xs text-slate-500 mt-1">
-            Accounts finalized at Month 12 (zero perpetual annuity)
-          </p>
+          <p className="text-2xl font-bold font-display text-navy mt-1.5">{summary.capDoneCount}</p>
+          <p className="text-xs text-slate-500 mt-1">Accounts finalized at Month 12 (M13+ INR 0)</p>
         </div>
       </div>
 
-      {/* Status Filter Pills */}
-      <div className="flex flex-wrap gap-2 mb-5">
-        {(
-          [
-            { id: 'ALL', label: 'All Retainers' },
-            { id: 'ACTIVE', label: 'Active' },
-            { id: 'AWAITING_M1', label: 'Awaiting M1' },
-            { id: 'CAP_COMPLETED', label: 'Cap Completed' },
-            { id: 'CLAWBACK_FLAGGED', label: 'Clawback Flagged' },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setFilter(tab.id)}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-              filter === tab.id
-                ? 'bg-brand text-white border-brand'
-                : 'bg-surface text-slate-600 border-border hover:bg-slate-50'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      {/* Searchable Multi-Filters + Date Filter */}
+      <div className="awf-card p-4 mb-5 space-y-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Search Retainers
+            </label>
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Client alias, retainer code..."
+                className="w-full h-10 pl-9 pr-3 rounded-lg border border-border text-xs sm:text-sm"
+              />
+            </div>
+          </div>
+
+          <SearchableSelect
+            label="Retainer Status"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={STATUS_OPTIONS}
+            clearable
+          />
+
+          <SearchableSelect
+            label="Contract Tier"
+            value={contractFilter}
+            onChange={setContractFilter}
+            options={CONTRACT_OPTIONS}
+            clearable
+          />
+
+          <SearchableSelect
+            label="Locked Commission Rate"
+            value={rateFilter}
+            onChange={setRateFilter}
+            options={RATE_OPTIONS}
+            clearable
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-2 border-t border-border/70">
+          <div className="md:col-span-5">
+            <DateRangeFilter
+              label="Billing Start Date Range"
+              value={dateRange}
+              onChange={setDateRange}
+              compact
+            />
+          </div>
+
+          <div className="md:col-span-5">
+            <SearchableSelect
+              label="12-Month Cap Stage"
+              value={capFilter}
+              onChange={setCapFilter}
+              options={CAP_OPTIONS}
+              clearable
+              compact
+            />
+          </div>
+
+          <div className="md:col-span-2 flex justify-end">
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="w-full inline-flex items-center justify-center gap-1 px-3 h-9 rounded-lg border border-border bg-surface hover:bg-slate-50 text-xs font-semibold text-slate-600"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      {/* Retainer Cards */}
+      {/* Clickable Retainer Cards */}
       {filtered.length === 0 ? (
         <div className="awf-card p-10 text-center">
           <Building2 className="w-8 h-8 text-slate-400 mx-auto" />
-          <p className="text-sm font-semibold text-navy mt-3">No retainers in this view</p>
-          <p className="text-xs text-slate-500 mt-1">
-            Converted deals appear here automatically once marked WON_PENDING_M1 by HQ.
-          </p>
+          <p className="text-sm font-semibold text-navy mt-3">No retainers match these filters</p>
         </div>
       ) : (
         <div className="space-y-4">
@@ -214,7 +334,11 @@ export default function ActiveClientsPage() {
               (ret.clawback_until_month && nowYM <= ret.clawback_until_month);
 
             return (
-              <div key={ret.id} className="awf-card p-5 space-y-4">
+              <div
+                key={ret.id}
+                onClick={() => setInspectRet(ret)}
+                className="awf-card p-5 space-y-4 hover:border-brand cursor-pointer transition-all"
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -225,23 +349,17 @@ export default function ActiveClientsPage() {
                       {inClawbackWindow && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                           <ShieldCheck className="w-3 h-3" />
-                          Clawback Window: until {ret.clawback_until_month}
+                          Clawback until {ret.clawback_until_month}
                         </span>
                       )}
                     </div>
-                    <h2 className="text-base font-bold text-navy mt-1.5">
-                      {ret.client_display_name}
-                    </h2>
+                    <h2 className="text-base font-bold text-navy mt-1.5">{ret.client_display_name}</h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {ret.contract_type === 'STANDARD_35K'
-                        ? 'Standard LLP Retainer (INR 35,000/mo ex-GST)'
-                        : 'Enterprise SOW Contract'}{' '}
-                      &bull; Band: {ret.client_staff_band.replaceAll('_', ' ')} &bull; Billing
-                      Start: {ret.billing_start_month}
+                      {ret.contract_type === 'STANDARD_35K' ? 'Standard INR 35k Retainer' : 'Enterprise SOW'}{' '}
+                      &bull; Band: {ret.client_staff_band.replace(/_/g, ' ')} &bull; Start: {ret.billing_start_month}
                     </p>
                   </div>
 
-                  {/* Locked Commission Rate Badge */}
                   <div className="text-right">
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-brand-soft text-brand-ink text-xs font-bold">
                       <Lock className="w-3.5 h-3.5" />
@@ -257,7 +375,6 @@ export default function ActiveClientsPage() {
                   </div>
                 </div>
 
-                {/* Interactive Month X / 12 Milestone Bar */}
                 <div>
                   <div className="flex items-center justify-between text-xs mb-1.5">
                     <span className="font-semibold text-navy">
@@ -265,30 +382,20 @@ export default function ActiveClientsPage() {
                     </span>
                     <span className="text-slate-500">
                       {remainingMonths > 0
-                        ? `${remainingMonths} eligible ${
-                            remainingMonths === 1 ? 'month' : 'months'
-                          } remaining`
-                        : 'Commission cap reached — Month 13+ accrues INR 0'}
+                        ? `${remainingMonths} eligible months remaining`
+                        : 'Cap completed — Month 13+ accrues INR 0'}
                     </span>
                   </div>
                   <div className="grid grid-cols-12 gap-1">
-                    {Array.from({ length: 12 }, (_, idx) => {
-                      const monthNum = idx + 1;
-                      const filled = monthNum <= paidMonths;
-                      return (
-                        <div
-                          key={monthNum}
-                          title={`Month ${monthNum}: ${filled ? 'Paid' : 'Pending'}`}
-                          className={`h-2.5 rounded-sm transition-colors ${
-                            filled ? 'bg-brand' : 'bg-slate-200'
-                          }`}
-                        />
-                      );
-                    })}
+                    {Array.from({ length: 12 }, (_, idx) => (
+                      <div
+                        key={idx + 1}
+                        className={`h-2.5 rounded-sm ${idx + 1 <= paidMonths ? 'bg-brand' : 'bg-slate-200'}`}
+                      />
+                    ))}
                   </div>
                 </div>
 
-                {/* Collected Revenue & Earnings Footer */}
                 <div className="pt-3 border-t border-border grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
                     <p className="text-slate-500">Collected Base (Ex-GST)</p>
@@ -296,17 +403,15 @@ export default function ActiveClientsPage() {
                   </div>
                   <div>
                     <p className="text-slate-500">Gross Accrued</p>
-                    <p className="font-bold text-brand-ink mt-0.5">
-                      {formatINR(totals.commEarned)}
-                    </p>
+                    <p className="font-bold text-brand-ink mt-0.5">{formatINR(totals.commEarned)}</p>
                   </div>
                   <div>
                     <p className="text-slate-500">Remaining Months</p>
                     <p className="font-bold text-navy mt-0.5">{remainingMonths} / 12</p>
                   </div>
                   <div>
-                    <p className="text-slate-500">Privacy Guard</p>
-                    <p className="font-medium text-slate-600 mt-0.5">Direct PII Masked</p>
+                    <p className="text-slate-500">Details &amp; Logs</p>
+                    <p className="font-semibold text-brand mt-0.5">Click card to inspect</p>
                   </div>
                 </div>
               </div>
@@ -314,6 +419,58 @@ export default function ActiveClientsPage() {
           })}
         </div>
       )}
+
+      {/* Retainer Details + Monthly Ledger + All Audit Logs Pop-Up */}
+      <RecordDetailModal
+        open={Boolean(inspectRet)}
+        onClose={() => setInspectRet(null)}
+        title={inspectRet?.client_display_name || ''}
+        subtitle={inspectRet ? `${inspectRet.retainer_code} • Start: ${inspectRet.billing_start_month}` : ''}
+        badgeText={inspectRet?.status}
+        logTargetDocId={inspectRet?.id}
+        fields={
+          inspectRet
+            ? [
+                { label: 'Retainer Code', value: inspectRet.retainer_code, mono: true },
+                { label: 'Contract Tier', value: inspectRet.contract_type },
+                { label: 'Base Monthly Retainer (Ex-GST)', value: formatINR(inspectRet.base_monthly_retainer_inr) },
+                { label: 'Locked Commission %', value: `${inspectRet.commission_pct_locked}%` },
+                { label: 'Months Paid / Cap', value: `${inspectRet.months_paid_count} / ${inspectRet.cap_months}` },
+                { label: 'Clawback Window Until', value: inspectRet.clawback_until_month },
+                { label: 'Created At (IST)', value: formatDateTimeIST(inspectRet.createdAt) },
+                { label: 'Last Updated (IST)', value: formatDateTimeIST(inspectRet.updatedAt) },
+              ]
+            : []
+        }
+        extraContent={
+          inspectRet && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Month-by-Month Ledger Breakdown ({inspectRetLedger.length})
+              </p>
+              {inspectRetLedger.length === 0 ? (
+                <p className="text-xs text-slate-500">No monthly payouts logged yet.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {inspectRetLedger.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="p-2.5 rounded-lg bg-slate-50 border border-border flex items-center justify-between text-xs"
+                    >
+                      <span className="font-mono font-semibold text-navy">
+                        M{entry.month_index} &bull; {entry.entry_code} ({entry.billing_month})
+                      </span>
+                      <span className="font-bold text-brand-ink">
+                        {formatINR(entry.gross_commission_inr)} ({entry.status})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        }
+      />
     </AppShell>
   );
 }

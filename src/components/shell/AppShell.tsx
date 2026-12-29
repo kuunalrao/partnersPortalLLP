@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Inbox,
   Users,
+  UserCog,
   FileSearch,
   LogOut,
   Palette,
@@ -123,6 +124,13 @@ const HQ_NAV: NavItem[] = [
     shortLabel: 'Partners',
     icon: Users,
     roles: ['super_admin', 'finance_admin', 'partner_ops'],
+  },
+  {
+    href: '/hq/users',
+    label: 'Users & Access',
+    shortLabel: 'Users',
+    icon: UserCog,
+    roles: ['super_admin', 'partner_ops'],
   },
   {
     href: '/hq/audit',

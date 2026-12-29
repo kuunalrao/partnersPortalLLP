@@ -11,8 +11,17 @@ import {
   CheckCircle2,
   AlertTriangle,
   Search,
+  RotateCcw,
 } from 'lucide-react';
 import { AppShell } from '@/components/shell/AppShell';
+import { SearchableSelect, type SelectOption } from '@/components/ui/SearchableSelect';
+import {
+  DateRangeFilter,
+  EMPTY_DATE_RANGE,
+  isEpochInDateRange,
+  type DateRangeValue,
+} from '@/components/ui/DateRangeFilter';
+import { RecordDetailModal } from '@/components/ui/RecordDetailModal';
 import { db } from '@/lib/firebase/config';
 import { localDb } from '@/lib/db/dexie';
 import { formatDateTimeIST } from '@/lib/utils/format';
@@ -20,10 +29,20 @@ import type { AuditLogDoc, SyncTelemetryDoc } from '@/types/partnerSchema';
 
 function csvEscape(val: unknown): string {
   const s = String(val ?? '');
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+  if (s.includes(',') || s.includes('"') || s.includes('
+')) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
+}
+
+function prettyJson(raw?: string): string {
+  if (!raw) return '—';
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
 }
 
 export default function HQAuditSyncPage() {
@@ -42,14 +61,23 @@ export default function HQAuditSyncPage() {
   const [auditLogs, setAuditLogs] = useState<AuditLogDoc[]>([]);
   const [telemetry, setTelemetry] = useState<SyncTelemetryDoc[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Filters
   const [search, setSearch] = useState('');
+  const [actionFilter, setActionFilter] = useState('ALL');
+  const [roleFilter, setRoleFilter] = useState('ALL');
+  const [collectionFilter, setCollectionFilter] = useState('ALL');
+  const [orgFilter, setOrgFilter] = useState('ALL');
+  const [dateRange, setDateRange] = useState<DateRangeValue>(EMPTY_DATE_RANGE);
   const [exportMonth, setExportMonth] = useState('ALL');
+
+  const [inspectLog, setInspectLog] = useState<AuditLogDoc | null>(null);
 
   const fetchLogsAndTelemetry = async () => {
     setLoading(true);
     try {
       const [audSnap, telSnap] = await Promise.all([
-        getDocs(query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(150))),
+        getDocs(query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(250))),
         getDocs(query(collection(db, 'sync_telemetry'), orderBy('started_at', 'desc'), limit(50))),
       ]);
       setAuditLogs(audSnap.docs.map((d) => d.data() as AuditLogDoc));
@@ -65,15 +93,66 @@ export default function HQAuditSyncPage() {
     void fetchLogsAndTelemetry();
   }, []);
 
+  const actionOptions: SelectOption[] = useMemo(() => {
+    const set = new Set<string>();
+    auditLogs.forEach((l) => set.add(l.action));
+    return [
+      { value: 'ALL', label: 'All Actions' },
+      ...Array.from(set)
+        .sort()
+        .map((a) => ({ value: a, label: a })),
+    ];
+  }, [auditLogs]);
+
+  const collectionOptions: SelectOption[] = useMemo(() => {
+    const set = new Set<string>();
+    auditLogs.forEach((l) => set.add(l.target_collection));
+    return [
+      { value: 'ALL', label: 'All Collections' },
+      ...Array.from(set)
+        .sort()
+        .map((c) => ({ value: c, label: c })),
+    ];
+  }, [auditLogs]);
+
+  const orgOptions: SelectOption[] = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Organizations' },
+      { value: 'AWF_LLP_HQ', label: 'AWF_LLP_HQ' },
+      ...partners.map((p) => ({ value: p.id, label: `${p.org_name} (${p.partner_code})` })),
+    ],
+    [partners]
+  );
+
+  const monthOptions: SelectOption[] = useMemo(() => {
+    const set = new Set<string>();
+    ledger.forEach((l) => {
+      if (l.billing_month) set.add(l.billing_month);
+    });
+    return [
+      { value: 'ALL', label: 'All Billing Months' },
+      ...Array.from(set)
+        .sort()
+        .reverse()
+        .map((m) => ({ value: m, label: m })),
+    ];
+  }, [ledger]);
+
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return auditLogs;
-    return auditLogs.filter((l) =>
-      `${l.action} ${l.actor_role} ${l.target_collection} ${l.target_doc_id} ${l.partnerOrgId}`
-        .toLowerCase()
-        .includes(q)
-    );
-  }, [auditLogs, search]);
+    return auditLogs.filter((l) => {
+      if (actionFilter !== 'ALL' && l.action !== actionFilter) return false;
+      if (roleFilter !== 'ALL' && l.actor_role !== roleFilter) return false;
+      if (collectionFilter !== 'ALL' && l.target_collection !== collectionFilter) return false;
+      if (orgFilter !== 'ALL' && l.partnerOrgId !== orgFilter) return false;
+      if (!isEpochInDateRange(l.createdAt, dateRange)) return false;
+      if (q) {
+        const hay = `${l.action} ${l.actor_role} ${l.actor_uid} ${l.target_collection} ${l.target_doc_id} ${l.partnerOrgId} ${l.after_snapshot_json || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [auditLogs, actionFilter, roleFilter, collectionFilter, orgFilter, dateRange, search]);
 
   const syncSuccessRate = useMemo(() => {
     if (telemetry.length === 0) return 100;
@@ -81,22 +160,20 @@ export default function HQAuditSyncPage() {
     return Number(((ok / telemetry.length) * 100).toFixed(1));
   }, [telemetry]);
 
-  const billingMonths = useMemo(() => {
-    const set = new Set<string>();
-    ledger.forEach((l) => {
-      if (l.billing_month) set.add(l.billing_month);
-    });
-    return Array.from(set).sort().reverse();
-  }, [ledger]);
+  const resetFilters = () => {
+    setSearch('');
+    setActionFilter('ALL');
+    setRoleFilter('ALL');
+    setCollectionFilter('ALL');
+    setOrgFilter('ALL');
+    setDateRange(EMPTY_DATE_RANGE);
+  };
 
-  // Filtered CSV Export for CA Reconciliation (GST, TDS 194H/194J, Net Transfers, UTR)
   const handleExportCaCsv = () => {
     const partnerById = new Map(partners.map((p) => [p.id, p]));
     const invoiceById = new Map(invoices.map((i) => [i.id, i]));
 
-    const rows = ledger.filter(
-      (l) => exportMonth === 'ALL' || l.billing_month === exportMonth
-    );
+    const rows = ledger.filter((l) => exportMonth === 'ALL' || l.billing_month === exportMonth);
 
     const headers = [
       'Entry_Code',
@@ -143,7 +220,8 @@ export default function HQAuditSyncPage() {
       );
     }
 
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([lines.join('
+')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -160,15 +238,14 @@ export default function HQAuditSyncPage() {
       headerActions={
         <button
           type="button"
-          onClick={fetchLogsAndTelemetry}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-surface hover:bg-slate-50 text-xs font-semibold text-navy"
+          onClick={() => void fetchLogsAndTelemetry()}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white text-brand-ink hover:bg-slate-50 text-xs font-bold shadow-sm"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
         </button>
       }
     >
-      {/* Top Row: CA Export Box + GAS Sync Health KPI */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-6">
         <div className="lg:col-span-7 awf-card p-5 flex flex-col justify-between gap-4">
           <div>
@@ -181,23 +258,19 @@ export default function HQAuditSyncPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <select
-              value={exportMonth}
-              onChange={(e) => setExportMonth(e.target.value)}
-              className="px-3 py-2 rounded-lg border border-border bg-surface text-xs font-semibold text-navy"
-            >
-              <option value="ALL">All Billing Months</option>
-              {billingMonths.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
+            <div className="w-56">
+              <SearchableSelect
+                value={exportMonth}
+                onChange={setExportMonth}
+                options={monthOptions}
+                compact
+              />
+            </div>
 
             <button
               type="button"
               onClick={handleExportCaCsv}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold"
+              className="inline-flex items-center gap-2 px-4 h-9 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold"
             >
               <Download className="w-4 h-4" />
               <span>Export CA CSV</span>
@@ -251,26 +324,99 @@ export default function HQAuditSyncPage() {
         </div>
       </div>
 
-      {/* Immutable Audit Trail Table */}
-      <div className="awf-card overflow-hidden">
-        <div className="px-5 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <FileSearch className="w-4 h-4 text-brand" />
-            <h2 className="text-sm font-bold text-navy">
-              Immutable Forensic Audit Log ({filteredLogs.length})
-            </h2>
+      {/* Audit Log Searchable Multi-Filters + Date Range */}
+      <div className="awf-card p-4 mb-5 space-y-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Search Forensic Trail
+            </label>
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Action, UID, doc ID, JSON..."
+                className="w-full h-10 pl-9 pr-3 rounded-lg border border-border text-xs sm:text-sm"
+              />
+            </div>
           </div>
 
-          <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter action, role, collection..."
-              className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-border text-xs"
+          <SearchableSelect
+            label="Action Event"
+            value={actionFilter}
+            onChange={setActionFilter}
+            options={actionOptions}
+            clearable
+          />
+
+          <SearchableSelect
+            label="Actor Role"
+            value={roleFilter}
+            onChange={setRoleFilter}
+            options={[
+              { value: 'ALL', label: 'All Roles' },
+              { value: 'super_admin', label: 'super_admin' },
+              { value: 'finance_admin', label: 'finance_admin' },
+              { value: 'partner_ops', label: 'partner_ops' },
+              { value: 'partner_admin', label: 'partner_admin' },
+              { value: 'partner_member', label: 'partner_member' },
+              { value: 'client_referrer', label: 'client_referrer' },
+            ]}
+            clearable
+          />
+
+          <SearchableSelect
+            label="Target Collection"
+            value={collectionFilter}
+            onChange={setCollectionFilter}
+            options={collectionOptions}
+            clearable
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-2 border-t border-border/70">
+          <div className="md:col-span-6">
+            <DateRangeFilter
+              label="Event Date Range"
+              value={dateRange}
+              onChange={setDateRange}
+              compact
             />
           </div>
+
+          <div className="md:col-span-4">
+            <SearchableSelect
+              label="Organization"
+              value={orgFilter}
+              onChange={setOrgFilter}
+              options={orgOptions}
+              clearable
+              compact
+            />
+          </div>
+
+          <div className="md:col-span-2 flex justify-end">
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="w-full inline-flex items-center justify-center gap-1 px-3 h-9 rounded-lg border border-border bg-surface hover:bg-slate-50 text-xs font-semibold text-slate-600"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Immutable Audit Trail Table (Click any row for Formatted Snapshot Pop-Up) */}
+      <div className="awf-card overflow-hidden">
+        <div className="px-5 py-4 border-b border-border flex items-center gap-2">
+          <FileSearch className="w-4 h-4 text-brand" />
+          <h2 className="text-sm font-bold text-navy">
+            Immutable Forensic Audit Log ({filteredLogs.length}) — Click Row to Inspect Snapshot
+          </h2>
         </div>
 
         <div className="overflow-x-auto">
@@ -281,25 +427,27 @@ export default function HQAuditSyncPage() {
                 <th className="py-3 px-4">Action</th>
                 <th className="py-3 px-4">Actor Role</th>
                 <th className="py-3 px-4">Target Collection / Doc</th>
-                <th className="py-3 px-4">Snapshot</th>
+                <th className="py-3 px-4">Snapshot Preview</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border text-xs">
               {filteredLogs.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-10 text-center text-slate-500">
-                    No forensic events logged yet.
+                    No forensic events match the current filters.
                   </td>
                 </tr>
               ) : (
                 filteredLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50/70">
+                  <tr
+                    key={log.id}
+                    onClick={() => setInspectLog(log)}
+                    className="hover:bg-slate-50/90 cursor-pointer transition-colors"
+                  >
                     <td className="py-3 px-4 whitespace-nowrap text-slate-600">
                       {formatDateTimeIST(log.createdAt)}
                     </td>
-                    <td className="py-3 px-4 font-bold text-navy whitespace-nowrap">
-                      {log.action}
-                    </td>
+                    <td className="py-3 px-4 font-bold text-navy whitespace-nowrap">{log.action}</td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded bg-slate-100 font-semibold text-navy">
                         {log.actor_role}
@@ -318,6 +466,52 @@ export default function HQAuditSyncPage() {
           </table>
         </div>
       </div>
+
+      {/* Audit Event Pop-up */}
+      <RecordDetailModal
+        open={Boolean(inspectLog)}
+        onClose={() => setInspectLog(null)}
+        title={inspectLog?.action || ''}
+        subtitle={inspectLog ? formatDateTimeIST(inspectLog.createdAt) : ''}
+        badgeText={inspectLog?.actor_role}
+        logTargetDocId={inspectLog?.target_doc_id}
+        fields={
+          inspectLog
+            ? [
+                { label: 'Log Event ID', value: inspectLog.id, mono: true },
+                { label: 'Actor UID', value: inspectLog.actor_uid, mono: true },
+                { label: 'Actor Role', value: inspectLog.actor_role },
+                { label: 'Organization ID', value: inspectLog.partnerOrgId, mono: true },
+                { label: 'Target Collection', value: inspectLog.target_collection, mono: true },
+                { label: 'Target Document ID', value: inspectLog.target_doc_id, mono: true },
+              ]
+            : []
+        }
+        extraContent={
+          inspectLog && (
+            <div className="space-y-3">
+              {inspectLog.before_snapshot_json && (
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Before Snapshot JSON
+                  </p>
+                  <pre className="p-3 rounded-xl bg-slate-50 border border-border text-xs font-mono overflow-x-auto whitespace-pre-wrap">
+                    {prettyJson(inspectLog.before_snapshot_json)}
+                  </pre>
+                </div>
+              )}
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  After Snapshot JSON
+                </p>
+                <pre className="p-3 rounded-xl bg-slate-50 border border-border text-xs font-mono overflow-x-auto whitespace-pre-wrap">
+                  {prettyJson(inspectLog.after_snapshot_json)}
+                </pre>
+              </div>
+            </div>
+          )
+        }
+      />
     </AppShell>
   );
 }
