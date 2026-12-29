@@ -1,5 +1,6 @@
 'use client';
 
+import { isDriveUploaderConfigured, uploadFileToDriveVault } from '@/lib/utils/driveUpload';
 import { compressImageToWebP } from '@/lib/utils/imageCompress';
 import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -27,7 +28,7 @@ import {
 } from 'lucide-react';
 import { AppShell, SideDrawer } from '@/components/shell/AppShell';
 import { useAuth } from '@/context/AuthContext';
-import { db, storage } from '@/lib/firebase/config';
+import { db } from '@/lib/firebase/config';
 import { localDb } from '@/lib/db/dexie';
 import { formatPhoneE164, sha256Hex } from '@/lib/utils/lockKey';
 import { queueAlert } from '@/lib/utils/alertQueue';
@@ -77,7 +78,8 @@ export default function PartnerSettingsPage() {
   const [bankName, setBankName] = useState('');
   const [bankAccNo, setBankAccNo] = useState('');
   const [bankIfsc, setBankIfsc] = useState('');
-  const [chequeFile, setChequeFile] = useState<File | null>(null);
+  const [chequeDriveUrl, setChequeDriveUrl] = useState('');
+  const driveUploaderReady = isDriveUploaderConfigured();
   const [savingBank, setSavingBank] = useState(false);
 
   // Hydrate profile inputs from Dexie org doc
@@ -265,16 +267,17 @@ export default function PartnerSettingsPage() {
       const masked = maskAccountNumber(bankAccNo);
       const accountHash = await sha256Hex(`${bankAccNo.replace(/\D/g, '')}|${bankIfsc.trim().toUpperCase()}`);
 
-      let chequeUrl = kycDoc?.cancelled_cheque_url || '';
+    let chequeUrl = chequeDriveUrl.trim() || kycDoc?.cancelled_cheque_url || '';
       if (chequeFile) {
-        const prepared = await compressImageToWebP(chequeFile, 1280, 0.78);
-        const fileRef = ref(
-          storage,
-          `kyc_vault/${partnerOrgId}/cheque_${now}.${prepared.extension}`
-        );
-        await uploadBytes(fileRef, prepared.blob, { contentType: prepared.contentType });
-        chequeUrl = await getDownloadURL(fileRef);
+        const uploaded = await uploadFileToDriveVault({
+          file: chequeFile,
+          partnerOrgId,
+          category: 'KYC_CHEQUE',
+          filePrefix: `cheque_${now}`,
+        });
+        chequeUrl = uploaded.url;
       }
+      setChequeDriveUrl('');
 
       // 1. Update or create partner_private (never mutating CA-controlled TDS/verified fields)
       if (kycDoc) {
@@ -797,17 +800,36 @@ export default function PartnerSettingsPage() {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Upload New Cancelled Cheque (PDF / Image) *
-            </label>
-            <input
-              type="file"
-              accept="application/pdf,image/*"
-              required
-              onChange={(e) => setChequeFile(e.target.files?.[0] || null)}
-              className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-border file:text-xs file:font-semibold file:bg-slate-50"
-            />
+          <div className="space-y-2.5">
+            {driveUploaderReady && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Upload New Cancelled Cheque (PDF / Photo — Auto-compressed WebP)
+                </label>
+                <input
+                  type="file"
+                  accept="application/pdf,image/*"
+                  onChange={(e) => setChequeFile(e.target.files?.[0] || null)}
+                  className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-border file:text-xs file:font-semibold file:bg-slate-50"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {driveUploaderReady
+                  ? 'Or Paste Google Drive Cheque Link'
+                  : 'Google Drive Link to Cancelled Cheque *'}
+              </label>
+              <input
+                type="url"
+                required={!chequeFile}
+                value={chequeDriveUrl}
+                onChange={(e) => setChequeDriveUrl(e.target.value)}
+                placeholder="https://drive.google.com/file/d/..."
+                className="w-full px-3 py-2.5 rounded-lg border border-border text-sm"
+              />
+            </div>
           </div>
 
           <label className="flex items-start gap-2.5 text-xs text-navy cursor-pointer pt-1">
